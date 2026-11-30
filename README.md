@@ -26,15 +26,36 @@ voidspell
 
 | Key | Does |
 | --- | ---- |
-| type | Search; filters such as `tag:react` work too |
-| `Tab` | Next category |
-| `Shift+Tab` | Next view: Library, My items, Presets, Installed |
+| type | Search; filters such as `tag:react` work too. Separate words with commas |
+| `Tab` | Next category; after the last one, all categories |
+| `←` | Back to all categories |
+| `Shift+Tab` | Next view: Library, Favorites, My items, Collections, Installed |
+| `Ctrl+A` | Add the selected items, or the highlighted one, to Favorites, a collection or a category |
 | `Space` | Select. Right after a filter, it starts the next search word; press again to select |
 | `→` | Preview |
 | `Enter` | Review, then copy or apply |
-| `Esc` | Clear the search, then quit |
+| `Esc` | One step back: clear the search, leave the category, then quit |
+
+The line above the list shows where you are, such as the category's position and item count. In the list, `✓` marks items already in this project, `★` favorites, and `[mine]`, `[fetched]` or `[doc]` anything that is not a built-in skill. `↑ 3 more` and `↓ 9 more` show that the list continues.
 
 Skills go to `.agent/skills/`, docs to `.agent/docs/`, with a guide in `.agent/ARCHITECTURE.md`. If the project already has its own `ARCHITECTURE.md`, the guide is written to `.agent/SKILLS.md`.
+
+## Colors
+
+VoidSpell uses your terminal's own magenta for its purple theme. Set `VOIDSPELL_COLOR` to change it:
+
+| Value | Colors |
+| ----- | ------ |
+| `basic` (default) | The terminal's magenta |
+| `256` | Violet shades from the 256-color set |
+| `truecolor` | Exact violet shades |
+| `off` | None; `NO_COLOR` does the same |
+
+```powershell
+$env:VOIDSPELL_COLOR = "truecolor"; voidspell
+```
+
+If another color shows instead of violet, your terminal does not display those shades; use the default.
 
 ## Where things live
 
@@ -78,9 +99,22 @@ voidspell search table tag:react source:mine
 | `is:` | `favorite`, `installed`, `outdated` |
 | `needs:` | `python`, `bash`, `node` |
 
-## Presets
+## Collections (presets)
 
-A preset copies a set of skills and docs in one step, and can list packages to install.
+A preset copies a set of skills and docs in one step, and can list packages to install. The palette calls them **collections**.
+
+### Organize from the palette
+
+Select items with `Space`, or just highlight one, and press `Ctrl+A`:
+
+| Choice | Does |
+| ------ | ---- |
+| Favorites | Adds or removes them; see them in the Favorites view |
+| A collection | Adds them, or removes them if all are already in it |
+| New collection | Asks for a name and creates it |
+| Change category | Moves them to another category |
+
+Changes are saved at once and the palette stays open. They go to your vault, so built-in files never change. Changing a built-in collection saves your own copy under the same name, which is used from then on, even after updates. Removing the last item of your collection asks to delete it.
 
 ```powershell
 voidspell preset apply shadcn-icons
@@ -141,6 +175,8 @@ voidspell preset create my-stack --items shadcn,react-icons --npm react-icons --
 | `voidspell preset apply <name> [--setup]` | Copy a set; `--setup` also installs packages |
 | `voidspell preset create <name> --items a,b` | Make a set (also `--npm`, `--shadcn`, `--title`) |
 | `voidspell preset save <name>` | Make a set from this project |
+| `voidspell preset add <name> <item...>` | Add items to a set |
+| `voidspell preset drop <name> <item...>` | Take items out of a set |
 | `voidspell preset delete <name>` | Delete your preset |
 
 ### Fetch new skills

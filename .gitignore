@@ -1,6 +1,11 @@
 # The skill library ships through npm and is kept out of this repository
 /library/
 
+# Private project notes
+/DOCS.md
+/TODO.md
+/Research_Skills_API.md
+
 # Private settings and secrets (a leading / means the top folder only)
 /mcp_config.json
 /config.json

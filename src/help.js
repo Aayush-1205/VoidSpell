@@ -23,12 +23,14 @@ export const COMMANDS = [
     ['voidspell index [name]', 'Edit an entry or rebuild the index'],
     ['voidspell delete <name>', 'Delete from your vault'],
   ] },
-  { group: 'Presets', rows: [
+  { group: 'Presets (collections)', rows: [
     ['voidspell preset list', 'Ready-made sets'],
     ['voidspell preset show <name>', 'What a preset contains'],
     ['voidspell preset apply <name> [--setup]', 'Copy a set; --setup also installs packages'],
     ['voidspell preset create <name> --items a,b', 'Make a set (also --npm, --shadcn, --title)'],
     ['voidspell preset save <name>', 'Make a set from this project'],
+    ['voidspell preset add <name> <item...>', 'Add items to a set'],
+    ['voidspell preset drop <name> <item...>', 'Take items out of a set'],
     ['voidspell preset delete <name>', 'Delete your preset'],
   ] },
   { group: 'Fetch new skills', rows: [

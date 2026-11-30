@@ -11,6 +11,7 @@ import {
   categoryCommand, createCommand, editCommand, favoriteCommand, forkCommand, importCommand, saveCommand, tagCommand,
 } from './items.js';
 import { deleteCommand, fetchCommand, indexCommand, upstreamCommand } from './library.js';
+import { organize } from './organize.js';
 import { loadPresets, presetCommand, presetRows } from './presets.js';
 import { search } from './query.js';
 import { openPalette } from './ui/palette.js';
@@ -280,11 +281,11 @@ function setup() {
 async function openUi(flags) {
   if (!interactive()) { say(helpText()); return 0; }
   const target = resolveTarget(flags);
-  const data = library();
-  const { installed, outdated } = projectContext(flags, data.items);
-  const choice = await openPalette({
-    library: data, installed, outdated, presets: presetRows(process.cwd()), target: target.skills,
-  });
+  const reload = () => {
+    const data = library();
+    return { library: data, ...projectContext(flags, data.items), presets: presetRows(process.cwd()) };
+  };
+  const choice = await openPalette({ ...reload(), target: target.skills, organize, reload });
   if (choice.action === 'add') return add(choice.names, flags);
   if (choice.action === 'preset') return presetCommand(['apply', choice.name], { ...flags, setup: choice.setup }, report);
   return 0;

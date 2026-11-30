@@ -50,7 +50,10 @@ export function loadPresets() {
       const name = file.slice(0, -5);
       try {
         if (!isSafeName(name)) fail(`Preset file "${file}" needs a lowercase-with-hyphens name.`);
-        found.set(name, { ...validatePreset(JSON.parse(readText(path.join(dir, file))), name), home });
+        const preset = { ...validatePreset(JSON.parse(readText(path.join(dir, file))), name), home };
+        // A vault preset that stands in for a built-in one gives it back when deleted.
+        if (found.has(name)) preset.replaces = true;
+        found.set(name, preset);
       } catch (error) {
         problems.push(error.message.startsWith('Preset') ? error.message : `Preset "${name}": ${error.message}`);
       }
@@ -145,20 +148,25 @@ async function apply(name, flags, report) {
   return runSetup(commands, process.cwd()) || code;
 }
 
-function write(name, data, flags) {
+/** Writes a preset to the vault (or the built-in library) and returns its file. */
+function savePreset(name, data, flags) {
   const home = homeFor(flags);
   if (!isSafeName(name)) fail(`"${name}" is not a usable preset name.`);
   const preset = validatePreset(data, name);
   const file = path.join(folderOf(home), `${name}.json`);
   assertContained(rootOf(home), file);
-  if (fs.existsSync(file) && !flags.replace) fail(`Preset "${name}" exists. Pass --replace to overwrite it.`);
+  if (!flags.replace) {
+    if (fs.existsSync(file)) fail(`Preset "${name}" exists. Pass --replace to overwrite it.`);
+    if (home === 'vault' && fs.existsSync(path.join(folderOf('builtin'), `${name}.json`))) {
+      fail(`"${name}" is a built-in preset. Pass --replace to use yours instead.`);
+    }
+  }
   const setup = Object.fromEntries(Object.entries(preset.setup).filter(([, v]) => v.length));
   writeJson(file, {
     name, title: preset.title, skills: preset.skills, ...(preset.docs.length ? { docs: preset.docs } : {}),
     ...(Object.keys(setup).length ? { setup } : {}),
   });
-  say(`Saved preset "${name}" to ${file}`);
-  return 0;
+  return file;
 }
 
 const split = (items) => ({
@@ -166,8 +174,78 @@ const split = (items) => ({
   docs: items.filter((i) => i.kind === 'doc').map((i) => i.name),
 });
 
+function itemsNamed(names) {
+  const all = library().items;
+  return names.map((n) => findItem(all, n) || fail(`Nothing named "${n}".`));
+}
+
+/** The preset to change: yours or the built-in one; with --builtin, the library's own file. */
+function presetToChange(name, flags) {
+  if (!flags.builtin) return requirePreset(name);
+  homeFor(flags);
+  const file = path.join(folderOf('builtin'), `${name}.json`);
+  if (!isSafeName(name) || !fs.existsSync(file)) fail(`No preset "${name}" in the library.`);
+  return { ...validatePreset(JSON.parse(readText(file)), name), home: 'builtin' };
+}
+
+/** A new set of items, without setup steps. */
+export function createPreset(name, names, flags = {}) {
+  const items = itemsNamed(names);
+  savePreset(name, { title: name, ...split(items) }, flags);
+  return items.map((i) => i.name);
+}
+
+/** Adds items to a preset. A built-in preset is saved as your own copy. */
+export function addToPreset(name, names, flags = {}) {
+  const preset = presetToChange(name, flags);
+  const { title, skills, docs, setup } = preset;
+  const added = split(itemsNamed(names).filter((i) => !(i.kind === 'doc' ? docs : skills).includes(i.name)));
+  const count = added.skills.length + added.docs.length;
+  if (count) {
+    savePreset(preset.name, {
+      title, setup, skills: [...new Set([...skills, ...added.skills])], docs: [...new Set([...docs, ...added.docs])],
+    }, { ...flags, replace: true });
+  }
+  return { preset: preset.name, added: count, copied: count > 0 && !flags.builtin && preset.home === 'builtin' };
+}
+
+/** Takes items out of a preset. It never empties one: the caller offers to delete it. */
+export function dropFromPreset(name, names, flags = {}) {
+  const preset = presetToChange(name, flags);
+  const { title, setup } = preset;
+  const gone = new Set(names.map((n) => n.toLowerCase()));
+  const keep = (list) => list.filter((n) => !gone.has(n));
+  const skills = keep(preset.skills);
+  const docs = keep(preset.docs);
+  const dropped = preset.skills.length + preset.docs.length - skills.length - docs.length;
+  const result = { preset: preset.name, dropped, empties: dropped > 0 && !skills.length && !docs.length, copied: false };
+  if (dropped && !result.empties) {
+    savePreset(preset.name, { title, setup, skills, docs }, { ...flags, replace: true });
+    result.copied = !flags.builtin && preset.home === 'builtin';
+  }
+  return result;
+}
+
+/** Deletes a preset of yours. Says whether a built-in one of that name remains. */
+export function deletePreset(name, flags = {}) {
+  const home = homeFor(flags);
+  const file = path.join(folderOf(home), `${name}.json`);
+  if (!isSafeName(name) || !fs.existsSync(file)) {
+    fail(`No preset "${name}" ${home === 'vault' ? 'of yours to delete' : 'in the library'}.`);
+  }
+  assertContained(rootOf(home), file);
+  fs.rmSync(file);
+  return { restored: home === 'vault' && fs.existsSync(path.join(folderOf('builtin'), `${name}.json`)) };
+}
+
+function write(name, data, flags) {
+  const file = savePreset(name, data, flags);
+  say(`Saved preset "${name}" to ${file}`);
+  return 0;
+}
+
 export async function presetCommand(args, flags, report) {
-  const [action = 'list', name] = args;
+  const [action = 'list', name, ...rest] = args;
   const verb = action.toLowerCase();
   if (verb === 'list') {
     const { presets, problems } = loadPresets();
@@ -177,7 +255,9 @@ export async function presetCommand(args, flags, report) {
     problems.forEach((p) => say(`  problem: ${p}`));
     return problems.length ? 1 : 0;
   }
-  if (!['show', 'apply', 'create', 'save', 'delete'].includes(verb)) fail('Use: voidspell preset list | show | apply | create | save | delete');
+  if (!['show', 'apply', 'create', 'save', 'add', 'drop', 'delete'].includes(verb)) {
+    fail('Use: voidspell preset list | show | apply | create | save | add | drop | delete');
+  }
   const chosenName = name || (interactive() ? await ask('Preset name: ') : '') || fail('Name the preset.');
   if (verb === 'show') {
     const preset = requirePreset(chosenName);
@@ -190,13 +270,33 @@ export async function presetCommand(args, flags, report) {
     return 0;
   }
   if (verb === 'apply') return apply(chosenName, flags, report);
+  const COPIED = 'It was built in, so your own copy was saved and is used from now on.';
+  const deleted = (preset, { restored }) => say(`Deleted preset "${preset}".${restored ? ' The built-in one is available again.' : ''}`);
+  if (verb === 'add' || verb === 'drop') {
+    const names = rest.flatMap(listOf);
+    if (!names.length) fail(`Name the items: voidspell preset ${verb} ${chosenName} <item...>`);
+    const result = (verb === 'add' ? addToPreset : dropFromPreset)(chosenName, names, flags);
+    const { preset } = result;
+    if (result.empties) {
+      if (!(await confirm(`That removes every item. Delete preset "${preset}"?`, flags))) return 1;
+      deleted(preset, deletePreset(preset, flags));
+      return 0;
+    }
+    if (verb === 'add') say(result.added ? `Added ${result.added} to preset "${preset}".` : `Preset "${preset}" already has these.`);
+    else if (result.dropped) say(`Removed ${result.dropped} from preset "${preset}".`);
+    else {
+      say(`Preset "${preset}" does not have these.`);
+      return 1;
+    }
+    if (result.copied) say(COPIED);
+    return 0;
+  }
   if (verb === 'delete') {
     const home = homeFor(flags);
     const file = path.join(folderOf(home), `${chosenName}.json`);
     if (!isSafeName(chosenName) || !fs.existsSync(file)) fail(`No preset "${chosenName}" ${home === 'vault' ? 'in your vault' : 'in the library'}.`);
     if (!(await confirm(`Delete preset "${chosenName}"?`, flags))) return 1;
-    fs.rmSync(file);
-    say(`Deleted preset "${chosenName}".`);
+    deleted(chosenName, deletePreset(chosenName, flags));
     return 0;
   }
   const setup = { npm: listOf(flags.npm), shadcn: listOf(flags.shadcn) };
