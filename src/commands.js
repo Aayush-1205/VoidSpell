@@ -1,0 +1,320 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  architectureIsCurrent, fileStats, findCategory, itemsIn, library, loadCatalog, readMeta, requireItem, requirements,
+} from './catalog.js';
+import { writeGuide } from './guide.js';
+import { helpText } from './help.js';
+import { fromLibrary, install, loadLock, remove, resolveTarget, status } from './install.js';
+import {
+  categoryCommand, createCommand, editCommand, favoriteCommand, forkCommand, importCommand, saveCommand, tagCommand,
+} from './items.js';
+import { deleteCommand, fetchCommand, indexCommand, upstreamCommand } from './library.js';
+import { loadPresets, presetCommand, presetRows } from './presets.js';
+import { search } from './query.js';
+import { openPalette } from './ui/palette.js';
+import { theme } from './ui/theme.js';
+import { builtinRoot, clean, fail, interactive, parseArgs, readText, vaultRoot } from './util.js';
+
+const say = (text = '') => process.stdout.write(`${text}\n`);
+const json = (value) => {
+  say(JSON.stringify(value, null, 2));
+  return 0;
+};
+const colors = () => theme(process.env, process.stdout.isTTY ? process.stdout.getColorDepth() : 1);
+const version = () => JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+const marks = (item) => [item.kind === 'doc' ? 'doc' : '', item.home === 'vault' ? item.source : '', item.favorite ? '★' : '']
+  .filter(Boolean).join(' ');
+const row = (item) => `  ${item.name.padEnd(28)}${item.useWhen}${marks(item) ? `  [${marks(item)}]` : ''}`;
+
+function printItems(items, categories) {
+  const { accent, hint } = colors();
+  for (const category of categories) {
+    const rows = items.filter((i) => i.category === category.id);
+    if (!rows.length) continue;
+    say(`\n${accent(category.title)} ${hint(`(${category.id})`)}`);
+    // Favorites first, otherwise the library's own order.
+    [...rows].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))).forEach((item) => say(row(item)));
+  }
+}
+
+/** What filters need to know about the current project. */
+function projectContext(flags, items) {
+  try {
+    const rows = status(resolveTarget(flags), items);
+    return {
+      installed: new Set(rows.map((r) => r.name)),
+      outdated: new Set(rows.filter((r) => r.state === 'outdated').map((r) => r.name)),
+    };
+  } catch (error) {
+    // Run from inside a library folder, there is no project to look at.
+    if (!/inside a VoidSpell library/.test(error.message)) throw error;
+    return { installed: new Set(), outdated: new Set() };
+  }
+}
+
+function list(args, flags) {
+  const { categories, items } = library();
+  const only = flags.category ? findCategory(categories, flags.category) : null;
+  const rows = only ? items.filter((i) => i.category === only.id) : items;
+  if (flags.json) return json(rows);
+  if (!rows.length) {
+    say('Nothing here yet. Add your own with "voidspell create <name>" or "voidspell fetch <source>".');
+    return 0;
+  }
+  printItems(rows, categories);
+  const docs = rows.filter((i) => i.kind === 'doc').length;
+  say(`\n${rows.length - docs} skills, ${docs} docs. Details: voidspell show <name>   Copy: voidspell add <name>`);
+  return 0;
+}
+
+function searchCommand(args, flags) {
+  if (!args.length) fail('Give words or filters, such as: voidspell search table tag:react source:mine');
+  const { categories, items } = library();
+  const found = search(items, args.join(' '), { categories, ...projectContext(flags, items) });
+  if (flags.json) return json(found);
+  if (!found.length) { say('Nothing matches.'); return 1; }
+  found.forEach((item) => say(row(item)));
+  return 0;
+}
+
+function show(args, flags) {
+  if (!args.length) fail('Name an item: voidspell show <name>');
+  const { categories, items } = library();
+  const item = requireItem(items, args[0]);
+  const { files, bytes } = fileStats(item.dir);
+  const needs = requirements(files);
+  if (flags.json) return json({ ...item, files, bytes, needs });
+  const { accent } = colors();
+  say(accent(item.name));
+  say(`  Kind:      ${item.kind}`);
+  say(`  Source:    ${item.source}`);
+  say(`  Category:  ${categories.find((c) => c.id === item.category)?.title || item.category}`);
+  if (item.tags.length) say(`  Tags:      ${item.tags.join(', ')}`);
+  say(`  Use when:  ${item.useWhen}`);
+  if (item.notFor) say(`  Not for:   ${item.notFor}`);
+  say(`  About:     ${item.description}`);
+  say(`  Size:      ${files.length} files, ${Math.round(bytes / 1024) || 1} KB`);
+  if (needs.length) say(`  Needs:     ${needs.join(', ')}`);
+  if (item.related?.length) say(`  Related:   ${item.related.join(', ')}`);
+  say(`  Files:     ${clean(files.slice(0, 30).join(', '))}${files.length > 30 ? ', …' : ''}`);
+  say(`\nCopy it with: voidspell add ${item.name}`);
+  return 0;
+}
+
+const LABELS = {
+  install: 'added', update: 'updated', current: 'already current', adopt: 'recorded (files already match)',
+  edited: 'SKIPPED, edited locally', conflict: 'SKIPPED, different files already there', removed: 'removed', 'not installed': 'not installed',
+};
+
+function report(results, guide, target, flags) {
+  let blocked = false;
+  for (const result of results) {
+    say(`  ${result.name.padEnd(28)}${flags['dry-run'] ? 'would be ' : ''}${LABELS[result.action]}`);
+    if (result.action === 'edited' || result.action === 'conflict') {
+      blocked = true;
+      say(`      ${clean(result.files.slice(0, 5).join(', '))}${result.files.length > 5 ? ', …' : ''}`);
+    }
+    if (result.action === 'removed' && result.files.length) say(`      kept your own files: ${clean(result.files.join(', '))}`);
+  }
+  if (blocked) say('\nYour edits were kept. Add --force to overwrite them.');
+  if (guide?.file) say(`\nGuide: ${guide.file}`);
+  if (guide?.note) say(guide.note);
+  return blocked ? 1 : 0;
+}
+
+function add(args, flags) {
+  const { categories, items } = library();
+  let chosen = args.map((query) => requireItem(items, query));
+  if (flags.category) {
+    const { id } = findCategory(categories, flags.category);
+    chosen.push(...items.filter((i) => i.category === id));
+  }
+  if (flags.all) chosen = items;
+  if (!chosen.length) fail('Name what to copy, or use --category <c> or --all.');
+  chosen = [...new Set(chosen)];
+  const target = resolveTarget(flags);
+  say(`Target: ${target.skills}`);
+  const { results, guide } = install(target, chosen.map((skill) => ({ skill })), flags);
+  const code = report(results, guide, target, flags);
+  const lock = loadLock(target);
+  const related = [...new Set(chosen.flatMap((i) => i.related || []))]
+    .filter((n) => !lock.skills[n] && !chosen.some((i) => i.name === n) && items.some((i) => i.name === n));
+  if (related.length) say(`\nRelated skills (not copied): ${related.join(', ')}\n  voidspell add ${related.join(' ')}`);
+  if (!flags['dry-run']) say('\nNext: voidspell status | voidspell update | voidspell remove <name> | voidspell help');
+  return code;
+}
+
+function statusCommand(args, flags) {
+  const target = resolveTarget(flags);
+  const rows = status(target, library().items);
+  if (flags.json) return json(rows);
+  if (!rows.length) { say(`No VoidSpell items in ${target.base}`); return 0; }
+  say(`Target: ${target.base}`);
+  for (const r of rows) say(`  ${r.name.padEnd(28)}${r.state}${r.kind === 'doc' ? '  [doc]' : ''}`);
+  return 0;
+}
+
+function update(args, flags) {
+  const target = resolveTarget(flags);
+  const { items } = library();
+  const lock = loadLock(target);
+  const installed = Object.keys(lock.skills);
+  const names = args.length
+    ? args.map((a) => installed.find((n) => n.toLowerCase() === a.toLowerCase()) || requireItem(items, a).name)
+    : installed;
+  const wanted = [];
+  for (const name of names) {
+    const entry = lock.skills[name];
+    const item = entry && items.find((i) => i.name === name && i.kind === (entry.kind || 'skill'));
+    if (!entry) say(`  ${name.padEnd(28)}not installed`);
+    else if (!fromLibrary(entry)) say(`  ${name.padEnd(28)}fetched here; fetch it again to update`);
+    else if (!item) say(`  ${name.padEnd(28)}no longer in your library`);
+    else wanted.push({ skill: item });
+  }
+  if (!wanted.length) { say('Nothing to update.'); return 0; }
+  const { results, guide } = install(target, wanted, flags);
+  return report(results, guide, target, flags);
+}
+
+function removeCommand(args, flags) {
+  if (!args.length) fail('Name what to remove.');
+  const target = resolveTarget(flags);
+  const { results, guide } = remove(target, args, flags);
+  return report(results, guide, target, flags);
+}
+
+function guideCommand(args, flags) {
+  const target = resolveTarget(flags);
+  const lock = loadLock(target);
+  if (!Object.keys(lock.skills).length) fail(`No VoidSpell items in ${target.base}`);
+  const guide = writeGuide(target, lock);
+  say(guide.file ? `Guide: ${guide.file}` : guide.note);
+  if (guide.file && guide.note) say(guide.note);
+  return guide.file ? 0 : 1;
+}
+
+function scan() {
+  let issues = 0;
+  for (const home of ['builtin', 'vault']) {
+    const items = itemsIn(home);
+    const catalog = loadCatalog(home);
+    for (const item of items.filter((i) => i.unlisted)) {
+      issues += 1;
+      say(`  not indexed (${home}): ${item.folder}   -> voidspell index ${item.name}${home === 'builtin' ? ' --builtin' : ''}`);
+    }
+    for (const entry of [...catalog.skills, ...catalog.docs]) {
+      if (!items.some((i) => i.folder === entry.folder)) { issues += 1; say(`  indexed but missing (${home}): ${entry.folder}`); }
+    }
+  }
+  if (!issues) say('Every skill and doc is indexed.');
+  return issues ? 1 : 0;
+}
+
+function doctor() {
+  const problems = [];
+  const warnings = [];
+  const { items } = library();
+  const names = new Set(items.map((i) => i.name));
+  for (const home of ['builtin', 'vault']) {
+    const own = itemsIn(home);
+    const catalog = loadCatalog(home);
+    for (const item of own) {
+      if (item.kind === 'skill') {
+        const meta = readMeta(item.dir);
+        if (!meta.name || !meta.description) problems.push(`${item.folder}/SKILL.md needs name and description`);
+        else if (meta.name !== item.name) problems.push(`${item.folder}: catalog name "${item.name}" differs from SKILL.md "${meta.name}"`);
+      }
+      if (item.unlisted) problems.push(`${item.folder} is not indexed (${home})`);
+      for (const r of item.related || []) if (!names.has(r)) warnings.push(`${item.name} lists a related item you do not have: ${r}`);
+    }
+    for (const entry of [...catalog.skills, ...catalog.docs]) {
+      if (!own.some((i) => i.folder === entry.folder)) problems.push(`indexed folder missing (${home}): ${entry.folder}`);
+    }
+    if (new Set(own.map((i) => i.name)).size !== own.length) problems.push(`two ${home} items share a name`);
+    if (own.length && !architectureIsCurrent(home)) {
+      problems.push(`${home} ARCHITECTURE.md index is out of date: run voidspell index${home === 'builtin' ? ' --builtin' : ''}`);
+    }
+  }
+  if (!itemsIn('builtin').length) {
+    warnings.push(`No built-in skills at ${builtinRoot()}. A copy cloned from GitHub has none; install from npm.`);
+  }
+  const architecture = path.join(builtinRoot(), 'ARCHITECTURE.md');
+  if (fs.existsSync(architecture)) {
+    const calls = readText(architecture).split('## Close calls')[1]?.split('## Agents')[0] || '';
+    for (const [, name] of calls.matchAll(/`([a-z0-9]+(?:-[a-z0-9]+)+)`/g)) {
+      if (!names.has(name)) warnings.push(`ARCHITECTURE.md close calls mention a missing skill: ${name}`);
+    }
+  }
+  const presets = loadPresets();
+  problems.push(...presets.problems);
+  for (const preset of presets.presets) {
+    const missing = [...preset.skills, ...preset.docs].filter((n) => !names.has(n));
+    if (missing.length) warnings.push(`preset ${preset.name} needs items you do not have: ${missing.join(', ')}`);
+  }
+  for (const tool of ['git', 'python', 'bash']) {
+    if (spawnSync(tool, ['--version'], { encoding: 'utf8' }).status !== 0) warnings.push(`${tool} was not found on PATH`);
+  }
+  const docs = items.filter((i) => i.kind === 'doc').length;
+  say([`Built-in: ${builtinRoot()}`, `Vault:    ${vaultRoot()}`,
+    `Skills:   ${items.length - docs}   Docs: ${docs}   Presets: ${presets.presets.length}`, `Node:     ${process.version}`].join('\n'));
+  for (const w of [...new Set(warnings)]) say(`  warning: ${w}`);
+  for (const p of problems) say(`  problem: ${p}`);
+  say(problems.length ? `${problems.length} problem(s).` : 'Library is healthy.');
+  return problems.length ? 1 : 0;
+}
+
+/** On case-sensitive systems, adds VoidSpell, voidSpell and VOIDSPELL beside the voidspell command. */
+function setup() {
+  if (process.platform === 'win32') { say('Windows ignores letter case: voidspell, VoidSpell and VOIDSPELL already work.'); return 0; }
+  const dir = (process.env.PATH || '').split(path.delimiter).find((d) => d && fs.existsSync(path.join(d, 'voidspell')));
+  if (!dir) fail('The voidspell command is not on PATH. Install it first.');
+  if (fs.existsSync(path.join(dir, 'VOIDSPELL'))) { say('Every spelling already works.'); return 0; }
+  for (const alias of ['VoidSpell', 'voidSpell', 'VOIDSPELL']) fs.symlinkSync('voidspell', path.join(dir, alias));
+  say(`Added VoidSpell, voidSpell and VOIDSPELL in ${dir}`);
+  return 0;
+}
+
+async function openUi(flags) {
+  if (!interactive()) { say(helpText()); return 0; }
+  const target = resolveTarget(flags);
+  const data = library();
+  const { installed, outdated } = projectContext(flags, data.items);
+  const choice = await openPalette({
+    library: data, installed, outdated, presets: presetRows(process.cwd()), target: target.skills,
+  });
+  if (choice.action === 'add') return add(choice.names, flags);
+  if (choice.action === 'preset') return presetCommand(['apply', choice.name], { ...flags, setup: choice.setup }, report);
+  return 0;
+}
+
+const TABLE = {
+  list, search: searchCommand, show, add, status: statusCommand, update, remove: removeCommand, guide: guideCommand,
+  scan, doctor, setup, fetch: fetchCommand, upstream: upstreamCommand, index: indexCommand, delete: deleteCommand,
+  create: createCommand, import: importCommand, save: saveCommand, fork: forkCommand, edit: editCommand,
+  tag: tagCommand, favorite: favoriteCommand, category: categoryCommand,
+  preset: (args, flags) => presetCommand(args, flags, report),
+};
+
+export async function run(argv) {
+  // A pasted command may be given without quotes, so its own flags must reach fetch untouched.
+  const pasted = argv[0]?.toLowerCase() === 'fetch' ? argv.findIndex((a, i) => i > 0 && /^(npx|bunx|pnpm|yarn)$/.test(a)) : -1;
+  let own = argv;
+  let command = null;
+  if (pasted > 0) {
+    const mine = /^--(here|void|builtin|yes|dry-run|no-index|force|replace|all|folder)$/i;
+    const rest = argv.slice(pasted);
+    command = rest.filter((a) => !mine.test(a)).join(' ');
+    own = [...argv.slice(0, pasted), ...rest.filter((a) => mine.test(a))];
+  }
+  const { positional, flags } = parseArgs(own);
+  if (flags.version) { say(version()); return 0; }
+  const [name, ...rest] = positional;
+  if (flags.help || name?.toLowerCase() === 'help') { say(helpText()); return 0; }
+  if (!name) return openUi(flags);
+  const handler = TABLE[name.toLowerCase()];
+  if (!handler) fail(`Unknown command "${name}". Run "voidspell help".`);
+  return (await handler(command ? [command] : rest, flags)) ?? 0;
+}

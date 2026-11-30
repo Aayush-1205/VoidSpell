@@ -1,0 +1,230 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { summarize } from './catalog.js';
+import { downloadSkillFile } from './github.js';
+import { fail, frontmatter, isInside, isSafeName, listFiles, readText } from './util.js';
+
+const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+const MAX_FILES = 2000;
+const MAX_BYTES = 30 * 1024 * 1024;
+
+/** Splits a pasted command into words, honoring quotes. Nothing is ever executed. */
+export const words = (text) => [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+
+function fromCommand(text) {
+  const parts = words(text);
+  let i = 0;
+  if (['npx', 'bunx'].includes(parts[i])) i += 1;
+  else if (['pnpm', 'yarn'].includes(parts[i]) && parts[i + 1] === 'dlx') i += 2;
+  while (['-y', '--yes'].includes(parts[i])) i += 1;
+  if (!/^(skills|add-skill)(@[\w.-]+)?$/.test(parts[i] || '')) return null;
+  const isAlias = parts[i].startsWith('add-skill');
+  i += 1;
+  if (['add', 'a', 'install', 'i'].includes(parts[i])) i += 1;
+  else if (!isAlias) fail('Only "skills add" commands can be read.');
+  let source;
+  const wanted = [];
+  for (; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (['--skill', '-s'].includes(part)) {
+      while (parts[i + 1] && !parts[i + 1].startsWith('-')) wanted.push(parts[(i += 1)]);
+    } else if (part.startsWith('--skill=')) wanted.push(part.slice(8));
+    else if (['--agent', '-a'].includes(part)) {
+      while (parts[i + 1] && !parts[i + 1].startsWith('-')) i += 1;
+    } else if (part.startsWith('-')) continue; // install options such as -g or -y do not apply here
+    else if (!source) source = part;
+    else fail(`Unexpected "${part}" in the command. Paste one install command at a time.`);
+  }
+  if (!source) fail('The command names no source.');
+  return { source, wanted };
+}
+
+function decodeSegment(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return fail(`The address has a broken "%" code: ${part}`);
+  }
+}
+
+/** A link to one SKILL.md. `folder` is the same link read as "the whole folder". */
+function githubFile(owner, repo, ref, file, skills) {
+  const name = repo?.replace(/\.git$/, '');
+  if (!SEGMENT.test(owner || '') || !SEGMENT.test(name || '') || !SEGMENT.test(ref || '')) fail('Unsupported GitHub address.');
+  if (file.some((part) => !part || part === '.' || part === '..' || /[\/]/.test(part))) fail('The file path in the address is not valid.');
+  const location = `https://github.com/${owner}/${name}/blob/${ref}/${file.join('/')}`;
+  const folder = {
+    type: 'git', location: `https://github.com/${owner}/${name}.git`, ref, subpath: file.slice(0, -1).join('/'), skills,
+  };
+  return { type: 'github-file', location, owner, repo: name, ref, file: file.join('/'), skills, folder };
+}
+
+/** Turns what the user typed into { type, location, ref, subpath, skills }. */
+export function parseSource(input, cwd = process.cwd()) {
+  const text = input.trim();
+  if (!text) fail('No source given.');
+  const command = /^(npx|bunx|pnpm|yarn|skills|add-skill)\s/.test(text) ? fromCommand(text) : null;
+  if (!command && /^(npx|bunx|pnpm|yarn|skills|add-skill)\s/.test(text)) {
+    fail('VoidSpell reads "npx skills add ..." commands only. It does not run other commands; give it the repository or folder instead.');
+  }
+  const raw = command ? command.source : text;
+  const skills = command ? command.wanted.filter((s) => s !== '*') : [];
+  const local = path.resolve(cwd, raw);
+  if (/^(\.|\/|\\|[A-Za-z]:)/.test(raw) || (fs.existsSync(local) && !/^[a-z]+:\/\//i.test(raw))) {
+    if (!fs.existsSync(local) || !fs.statSync(local).isDirectory()) fail(`Not a folder: ${local}`);
+    return { type: 'local', location: local, skills };
+  }
+  if (raw.startsWith('file://')) return { type: 'git', location: raw, skills };
+  const url = /^https:\/\/([^/\s]+)\/(.+?)\/?$/.exec(raw);
+  if (url) {
+    const [, host, rest] = url;
+    if (host.includes('@')) fail('Remove the user name or token from the address.');
+    if (host === 'skills.sh') {
+      const [owner, repo, skill] = rest.split('/');
+      return parseSource(`${owner}/${repo}${skill ? `@${skill}` : ''}`, cwd);
+    }
+    if (host === 'raw.githubusercontent.com') {
+      const parts = rest.split(/[?#]/)[0].split('/').map(decodeSegment);
+      const [owner, repo] = parts;
+      let tail = parts.slice(2);
+      if (tail[0] === 'refs' && ['heads', 'tags'].includes(tail[1])) tail = tail.slice(2);
+      const [ref, ...file] = tail;
+      if (file.at(-1) !== 'SKILL.md') fail('A raw address must end in SKILL.md.');
+      return githubFile(owner, repo, ref, file, skills);
+    }
+    if (host === 'github.com') {
+      const [owner, repo, kind, ref, ...sub] = rest.split(/[?#]/)[0].split('/');
+      if (!owner || !repo) fail(`Not a repository address: ${raw}`);
+      if (kind && !['tree', 'blob'].includes(kind)) fail(`Use the repository or a folder address, not ${raw}`);
+      if (kind && sub.at(-1) === 'SKILL.md') return githubFile(owner, repo, ref, sub.map(decodeSegment), skills);
+      const subpath = sub.map(decodeSegment).join('/');
+      if (ref && !SEGMENT.test(ref)) fail(`Unsupported branch name: ${ref}`);
+      if (subpath.split('/').includes('..')) fail('The folder path cannot contain "..".');
+      return { type: 'git', location: `https://github.com/${owner}/${repo.replace(/\.git$/, '')}.git`, ref, subpath, skills };
+    }
+    return { type: 'git', location: raw, skills };
+  }
+  const short = /^([^/@\s]+)\/([^/@#\s]+)(?:@([^\s#]+))?(?:#([^\s]+))?$/.exec(raw);
+  if (short && SEGMENT.test(short[1]) && SEGMENT.test(short[2]) && (!short[4] || SEGMENT.test(short[4]))) {
+    const [, owner, repo, skill, ref] = short;
+    return { type: 'git', location: `https://github.com/${owner}/${repo}.git`, ref, skills: skill ? [...skills, skill] : skills };
+  }
+  return fail(`Cannot read "${raw}". Use owner/repo, a repository address, a folder or an "npx skills add" command.`);
+}
+
+export function git(args, options = {}) {
+  const result = spawnSync('git', args, {
+    encoding: 'utf8', shell: false, timeout: 180000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, ...options,
+  });
+  if (result.error) fail(`Git could not run: ${result.error.message}`);
+  if (result.status !== 0) fail(`Git failed: ${(result.stderr || '').trim().split('\n').pop()}`);
+  return result.stdout.trim();
+}
+
+/** Downloads (or points at) the source. Call cleanup() when finished. */
+export function stage(source) {
+  if (source.type === 'local') return { root: source.location, commit: null, cleanup: () => {} };
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'voidspell-'));
+  const cleanup = () => fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    const repo = path.join(temporary, 'repo');
+    git(['-c', 'core.symlinks=false', '-c', 'core.autocrlf=false', 'clone', '--depth', '1', '--quiet',
+      ...(source.ref ? ['--branch', source.ref] : []), '--', source.location, repo]);
+    return { root: repo, commit: git(['-C', repo, 'rev-parse', 'HEAD']), cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+/** Puts the single downloaded SKILL.md into a temporary folder named like the one it came from. */
+export async function stageFile(source, options = {}) {
+  const gitFallback = async () => {
+    const repo = stage({ type: 'git', location: `https://github.com/${source.owner}/${source.repo}.git`, ref: source.ref });
+    try {
+      const file = path.join(repo.root, source.file);
+      if (!isInside(repo.root, file) || !fs.existsSync(file)) fail(`${source.file} is not in that repository.`);
+      return fs.readFileSync(file);
+    } finally {
+      repo.cleanup();
+    }
+  };
+  const { data, via } = await downloadSkillFile(source, { gitFallback, ...options });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'voidspell-'));
+  const parent = source.file.split('/').at(-2);
+  const folder = parent && SEGMENT.test(parent) ? parent : source.repo;
+  fs.mkdirSync(path.join(root, folder));
+  fs.writeFileSync(path.join(root, folder, 'SKILL.md'), data);
+  return {
+    root, commit: null, via, text: data.toString('utf8'),
+    cleanup: () => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }),
+  };
+}
+
+/** Every folder with a SKILL.md (not looking inside a skill for more skills). */
+export function discover(root, subpath = '') {
+  const start = path.resolve(root, subpath || '.');
+  if (!isInside(root, start) || !fs.existsSync(start)) fail(`Folder not found in the source: ${subpath}`);
+  const found = [];
+  const walk = (dir, depth) => {
+    if (fs.existsSync(path.join(dir, 'SKILL.md'))) {
+      const meta = frontmatter(readText(path.join(dir, 'SKILL.md')));
+      const folder = path.basename(dir);
+      found.push({
+        dir, relative: path.relative(root, dir).split(path.sep).join('/'),
+        name: (meta.name || '').trim(), folder, description: summarize(meta.description, 400),
+        useWhen: summarize(meta.when_to_use || meta.description),
+      });
+      return;
+    }
+    if (depth >= 6) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && !['.git', 'node_modules'].includes(entry.name)) walk(path.join(dir, entry.name), depth + 1);
+    }
+  };
+  walk(start, 0);
+  return found.sort((a, b) => a.relative.localeCompare(b.relative));
+}
+
+/** Checks one candidate and collects what a person should read before accepting it. */
+export function inspect(candidate, as) {
+  const name = (as || candidate.name).toLowerCase();
+  const problems = [];
+  if (!candidate.name) problems.push('SKILL.md has no "name".');
+  if (!candidate.description) problems.push('SKILL.md has no "description".');
+  if (name && !isSafeName(name)) problems.push(`"${name}" is not a usable name (lowercase letters, digits and hyphens). Pass --as <name>.`);
+  const links = [];
+  const files = listFiles(candidate.dir, { links });
+  if (links.length) problems.push(`Contains links, which are not allowed: ${links.slice(0, 5).join(', ')}`);
+  let bytes = 0;
+  const hosts = new Set();
+  for (const file of files) {
+    const full = path.join(candidate.dir, file);
+    const { size } = fs.statSync(full);
+    bytes += size;
+    if (size < 2 * 1024 * 1024) {
+      for (const m of fs.readFileSync(full, 'utf8').matchAll(/https?:\/\/([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g)) hosts.add(m[1].toLowerCase());
+    }
+  }
+  if (files.length > MAX_FILES || bytes > MAX_BYTES) problems.push(`Too large: ${files.length} files, ${Math.round(bytes / 1024)} KB.`);
+  const scripts = files.filter((f) => /\.(py|sh|bash|ps1|js|mjs|cjs|ts|rb|exe|bat|cmd)$/i.test(f) || /(^|\/)scripts\//.test(f));
+  const license = files.find((f) => /(^|\/)(license|copying)(\.\w+)?$/i.test(f))
+    || frontmatter(readText(path.join(candidate.dir, 'SKILL.md'))).license || null;
+  return { name, files, bytes, scripts, hosts: [...hosts].sort(), license, problems };
+}
+
+/** Picks the requested skills; returns null when the user still has to choose. */
+export function choose(candidates, wanted, all) {
+  if (!candidates.length) fail('No SKILL.md found in that source.');
+  if (wanted.length) {
+    return wanted.map((query) => {
+      const q = query.toLowerCase();
+      return candidates.find((c) => c.name.toLowerCase() === q || c.folder.toLowerCase() === q)
+        || fail(`"${query}" is not in that source. It has: ${candidates.map((c) => c.name || c.folder).join(', ')}`);
+    });
+  }
+  return all || candidates.length === 1 ? candidates : null;
+}

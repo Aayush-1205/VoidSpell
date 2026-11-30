@@ -1,0 +1,91 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  docTable, indexTables, library, readMeta, relativeEntry, requirements, summarize, UNCATEGORIZED,
+} from './catalog.js';
+import { helpMarkdown } from './help.js';
+import { assertContained, builtinRoot, listFiles, readText, writeFileAtomic } from './util.js';
+
+export const MARKER = '<!-- voidspell:generated -->';
+
+// Guides written under the tool's earlier name are still its own files.
+const OLD_MARKER = '<!-- devcraft:generated -->';
+
+const isOurs = (file) => !fs.existsSync(file) || [MARKER, OLD_MARKER].some((marker) => readText(file).startsWith(marker));
+
+/** Close-call rows from the library's ARCHITECTURE.md where every named skill is installed. */
+function closeCalls(installed, all) {
+  const file = path.join(builtinRoot(), 'ARCHITECTURE.md');
+  if (!fs.existsSync(file)) return [];
+  const section = readText(file).split('\n## Close calls\n')[1]?.split('\n## ')[0] || '';
+  return section.split('\n').filter((line) => {
+    const named = [...line.matchAll(/`([\w-]+)`/g)].map((m) => m[1]).filter((n) => all.has(n));
+    return line.startsWith('|') && named.length >= 2 && named.every((n) => installed.has(n));
+  });
+}
+
+const folderOf = (target, item) => path.join(item.kind === 'doc' ? target.docs : target.skills, item.folder);
+
+export function renderGuide(target, lock) {
+  const { categories, items } = library();
+  const copied = Object.entries(lock.skills).map(([name, entry]) => {
+    const kind = entry.kind || 'skill';
+    const known = items.find((i) => i.name === name && i.kind === kind);
+    if (known) return { ...known, folder: entry.folder };
+    const meta = readMeta(folderOf(target, { kind, folder: entry.folder }), kind);
+    return {
+      name, kind, folder: entry.folder, category: UNCATEGORIZED.id,
+      useWhen: summarize(meta.when_to_use || meta.description), notFor: '', related: [],
+    };
+  });
+  const installed = copied.filter((item) => item.kind === 'skill');
+  const docs = copied.filter((item) => item.kind === 'doc')
+    .map((item) => ({ ...item, path: relativeEntry(item, folderOf(target, item)) }));
+  const names = new Set(installed.map((s) => s.name));
+  const groups = categories.some((c) => c.id === UNCATEGORIZED.id) ? categories : [...categories, UNCATEGORIZED];
+  const calls = closeCalls(names, new Set(items.map((i) => i.name)));
+  const suggested = new Map();
+  for (const skill of installed) {
+    for (const related of skill.related || []) {
+      if (!lock.skills[related] && items.some((i) => i.name === related)) {
+        suggested.set(related, [...(suggested.get(related) || []), skill.name]);
+      }
+    }
+  }
+  const needs = installed
+    .map((s) => ({ name: s.name, needs: fs.existsSync(folderOf(target, s)) ? requirements(listFiles(folderOf(target, s))) : [] }))
+    .filter((s) => s.needs.length);
+  const prefix = path.basename(target.base);
+  const parts = [
+    MARKER,
+    '# Skills in this project',
+    `Written by VoidSpell. It is rewritten when skills change, so do not edit it. Paths are relative to this folder (\`${prefix}/\`).`,
+    '## How to choose a skill',
+    ['1. Pick the row whose **Use when** matches the task and whose **Not for** does not.',
+      '2. Read that skill\'s `SKILL.md`. If it lists topic files, read only the ones the task needs.',
+      '3. If no row matches, work without a skill.',
+      '4. When several apply, discovery, planning and debugging skills come first.', '',
+      'User instructions and project rule files take precedence over skills. Some skills mention others that are not installed.'].join('\n'),
+    `## Installed skills (${installed.length})`,
+    indexTables(groups, installed) || 'No skills are installed.',
+  ];
+  if (docs.length) parts.push('## Reference docs', 'Read the doc that matches the task.', docTable(docs));
+  if (calls.length) parts.push('## Close calls', ['| If the task is | Use | Instead of |', '| -------------- | --- | ---------- |', ...calls].join('\n'));
+  if (suggested.size) {
+    parts.push('## Related skills you can add', ['| Skill | Related to | Command |', '| ----- | ---------- | ------- |',
+      ...[...suggested].sort().map(([name, by]) => `| \`${name}\` | ${by.join(', ')} | \`voidspell add ${name}\` |`)].join('\n'));
+  }
+  if (needs.length) parts.push('## Tools the scripts need', needs.map((s) => `- \`${s.name}\`: ${s.needs.join(', ')}`).join('\n'));
+  parts.push('## VoidSpell commands', 'Run these from the project folder.', helpMarkdown());
+  return `${parts.join('\n\n')}\n`;
+}
+
+/** Writes ARCHITECTURE.md, or SKILLS.md when the project already has its own ARCHITECTURE.md. */
+export function writeGuide(target, lock) {
+  const file = ['ARCHITECTURE.md', 'SKILLS.md'].map((name) => path.join(target.base, name)).find(isOurs);
+  if (!file) return { file: null, note: 'ARCHITECTURE.md and SKILLS.md both exist and were not made by VoidSpell, so no guide was written.' };
+  assertContained(target.root, file);
+  writeFileAtomic(file, renderGuide(target, lock));
+  const note = file.endsWith('SKILLS.md') ? 'Your ARCHITECTURE.md was left alone; the guide is in SKILLS.md.' : null;
+  return { file, note };
+}

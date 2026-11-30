@@ -1,0 +1,29 @@
+# The skill library ships through npm and is kept out of this repository
+/library/
+
+# Private settings and secrets (a leading / means the top folder only)
+/mcp_config.json
+/config.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local agent and editor settings
+/.claude/
+/.agent/
+/.agents/
+.vscode/
+.idea/
+
+# Records of what was fetched; can hold folder paths from this machine
+/sources.json
+
+# Generated and temporary files
+node_modules/
+__pycache__/
+*.log
+*.voidspell-tmp
+.DS_Store
+Thumbs.db

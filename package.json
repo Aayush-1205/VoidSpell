@@ -1,0 +1,35 @@
+{
+  "name": "voidspell",
+  "version": "0.1.0",
+  "description": "Cast the right skill into any project. A terminal grimoire for AI coding agents.",
+  "license": "MIT",
+  "author": "Aayush-1205",
+  "homepage": "https://github.com/Aayush-1205/VoidSpell#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aayush-1205/VoidSpell.git"
+  },
+  "bugs": "https://github.com/Aayush-1205/VoidSpell/issues",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "voidspell": "bin/voidspell.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "library",
+    "!library/**/__pycache__",
+    "!library/**/.env*",
+    "!library/sources.json",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "prepublishOnly": "node scripts/check-library.mjs && npm test"
+  }
+}
