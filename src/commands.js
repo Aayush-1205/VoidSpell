@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   architectureIsCurrent, fileStats, findCategory, itemsIn, library, loadCatalog, readMeta, requireItem, requirements,
 } from './catalog.js';
+import { copy } from './copy.js';
 import { writeGuide } from './guide.js';
 import { helpText } from './help.js';
 import { fromLibrary, install, loadLock, remove, resolveTarget, status } from './install.js';
@@ -285,10 +286,21 @@ async function openUi(flags) {
     const data = library();
     return { library: data, ...projectContext(flags, data.items), presets: presetRows(process.cwd()) };
   };
-  const choice = await openPalette({ ...reload(), target: target.skills, organize, reload });
-  if (choice.action === 'add') return add(choice.names, flags);
-  if (choice.action === 'preset') return presetCommand(['apply', choice.name], { ...flags, setup: choice.setup }, report);
-  return 0;
+  // "my-project\.agent" says where things go without filling the line.
+  const near = path.relative(path.dirname(process.cwd()), target.base);
+  const choice = await openPalette({
+    ...reload(), target: flags.dir ? target.base : near, organize, reload,
+    copy: (request, options) => copy(target, request, options),
+  });
+  // The palette's screen is gone once it closes, so say what was done.
+  if (choice.copied.length) {
+    say(`Copied to ${target.base}: ${choice.copied.join(', ')}`);
+    if (choice.guide) say(`Guide: ${choice.guide}`);
+    say('Next: voidspell status | voidspell update | voidspell remove <name>');
+  }
+  if (choice.action !== 'preset') return 0;
+  const code = await presetCommand(['apply', choice.name], { ...flags, setup: choice.setup }, report);
+  return choice.names.length ? add(choice.names, flags) || code : code;
 }
 
 const TABLE = {

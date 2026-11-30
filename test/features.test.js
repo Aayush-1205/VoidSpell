@@ -6,7 +6,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { setupCommands, validatePreset } from '../src/presets.js';
 import { parseQuery, search } from '../src/query.js';
-import { createState, menuEntries, reduce, refresh, render, VIEWS, visible } from '../src/ui/palette.js';
+import { copiedState, createState, menuEntries, reduce, refresh, render, VIEWS, visible } from '../src/ui/palette.js';
 import { theme } from '../src/ui/theme.js';
 import { exists, read, repo, sandbox, write } from './helpers.js';
 
@@ -217,9 +217,10 @@ test('palette: search, filters, select, preview, review and copy', () => {
   box.press('tab');
   assert.equal(visible(box.state).length, 1);
   box.press('return');
-  assert.match(render(box.state, { colors: theme({ NO_COLOR: '1' }, 24) }).join('\n'), /Related, not copied:\n +testing/);
+  assert.match(render(box.state, { colors: theme({ NO_COLOR: '1' }, 24) }).join('\n'), /Also add related skills \(optional\)\n.*○ testing/);
   box.press('return');
-  assert.deepEqual(box.state.done, { action: 'add', names: ['debugging'] });
+  assert.deepEqual(box.state.effect, { type: 'copy', names: ['debugging'] }, 'related are added only when ticked');
+  assert.equal(box.state.done, null, 'copying keeps the palette open');
 });
 
 test('palette views and presets, with setup off until switched on', () => {
@@ -235,7 +236,7 @@ test('palette views and presets, with setup off until switched on', () => {
   assert.match(render(box.state, { colors: theme({ NO_COLOR: '1' }, 24) }).join('\n'), /Setup is off/);
   box.press('s', 's');
   box.press('return');
-  assert.deepEqual(box.state.done, { action: 'preset', name: 'set', setup: true });
+  assert.deepEqual(box.state.done, { action: 'preset', name: 'set', setup: true, names: [] });
   const installed = pressing(createState(data, new Set(['testing'])));
   for (let i = 0; i < 4; i += 1) installed.press('tab', undefined, { shift: true });
   assert.deepEqual(visible(installed.state).map((i) => i.name), ['testing']);
@@ -349,10 +350,16 @@ test('palette fits small windows and strips control codes', () => {
   const menus = ['choose', 'category', 'name', 'confirm'].map((step) => ({
     view: 'menu', menu: { names: ['evil', 'evil'], step, cursor: 0, text: 'x'.repeat(64), collection: 'p', replaces: true },
   }));
+  const long = 'y'.repeat(200);
+  const page = {
+    preset: 'p', setup: true, cursor: 3, checked: ['r1'], commands: [`npm install ${long}`], refused: false,
+    rows: ['install', 'update', 'edited'].map((action) => ({ name: `\x1b[2J${long}`, action })),
+    related: [{ name: 'r1', useWhen: long }], guide: { file: `C:\\${long}\\SKILLS.md`, note: long },
+  };
+  const sheets = [{ view: 'review', review: page }, { view: 'result', result: page }];
   for (let tab = 0; tab < VIEWS.length; tab += 1) {
-    for (const extra of [{ view: 'list' }, { view: 'review' }, ...menus]) {
+    for (const extra of [{ view: 'list' }, ...sheets, ...menus]) {
       const { view } = extra;
-      if (view === 'review' && VIEWS[tab].id === 'favorites') continue;
       const state = { ...createState(evil, new Set(['evil']), { presets: bad }), tab, ...extra };
       for (const [columns, rows] of [[40, 10], [80, 24], [200, 50]]) {
         const lines = render(state, { columns, rows, target: 'x'.repeat(300), colors: theme({ NO_COLOR: '1' }, 24) });
@@ -509,4 +516,78 @@ test('a palette session: real key presses save to the vault and keep it open', (
   assert.match(read(vault, 'presets', 'react-ui.json'), /"debugging"/);
   assert.equal(read(library, 'catalog.json'), before);
   assert.ok(!exists(project, '.agent'), 'organizing copies nothing');
+});
+
+test('copy screens: tick related items, see the result, add more or go back', () => {
+  const box = pressing(createState(data));
+  box.press('return');
+  assert.match(screen(box.state), /Copy 1 item\n[\s\S]*• debugging +new/);
+  assert.match(screen(box.state), /enter copy +← back/);
+  box.press('space', ' ');
+  assert.match(screen(box.state), /◉ testing[\s\S]*enter copy \+1 related/);
+  box.press('a', 'a');
+  assert.deepEqual(box.state.review.checked, []);
+  box.press('a', 'a');
+  box.press('return');
+  assert.deepEqual(box.state.effect, { type: 'copy', names: ['debugging', 'testing'] });
+
+  const after = (rows, related = [], extra = {}) => copiedState(
+    { ...box.state, selected: new Set(['debugging']) },
+    { library: data, installed: new Set(['debugging']), outdated: new Set(), presets },
+    { rows, related, commands: [], refused: false, guide: { file: 'C:\\p\\.agent\\ARCHITECTURE.md' }, ...extra },
+  );
+  const done = pressing(after([{ name: 'debugging', action: 'install' }], [data.items[1]]));
+  assert.match(screen(done.state), /✔ Copied 1 item\n[\s\S]*Guide +ARCHITECTURE\.md[\s\S]*✔ debugging +added[\s\S]*Add related skills too\?/);
+  assert.match(screen(done.state), /enter done +← back to list/);
+  assert.equal(done.state.selected.size, 0);
+  assert.deepEqual(done.state.copied, ['debugging']);
+  done.press('space', ' ');
+  assert.match(screen(done.state), /enter add 1 skill/);
+  done.press('return');
+  assert.deepEqual(done.state.effect, { type: 'copy', names: ['testing'] });
+  const empty = { rows: [{ name: 'other', action: 'install' }], related: [], commands: [], refused: false, guide: null };
+  const here = { library: data, installed: new Set(['debugging']), outdated: new Set(), presets };
+  assert.deepEqual(copiedState(after([], [data.items[1]]), here, empty).result.related.map((i) => i.name), ['testing'],
+    'related skills not taken are offered again');
+  const back = pressing(after([{ name: 'debugging', action: 'current' }]));
+  assert.match(screen(back.state), /✔ Everything is already up to date/);
+  back.press('return');
+  assert.equal(back.state.view, 'list');
+  assert.equal(back.state.done, null);
+  assert.match(screen(after([{ name: 'debugging', action: 'edited' }])), /Nothing copied, kept 1 of yours/);
+  const refused = after([{ name: 'testing', action: 'install' }, { name: 'debugging', action: 'edited' }], [], { refused: true });
+  assert.match(screen(refused), /Nothing was copied[\s\S]*testing +not copied[\s\S]*debugging +kept: you edited it/);
+  assert.deepEqual(refused.copied, []);
+});
+
+const CTRL_C = '\x03';
+const session = (runIn, project, keys) => runIn(project, [], {
+  node: ['--import', pathToFileURL(path.join(repo, 'test', 'tty.js')).href], env: { VOIDSPELL_KEYS: JSON.stringify(keys) },
+});
+
+test('a palette session copies, offers related skills and stays open', () => {
+  const { project, cli, ok, runIn } = world();
+  const result = session(runIn, project, ['\r', '\r', ' ', '\r', '\r', '\x1b']);
+  assert.equal(result.code, 0, result.out);
+  for (const text of ['✔ Copied 1 item', 'Add related skills too?', 'Copied to ', 'debugging, test-strategy']) {
+    assert.ok(result.out.includes(text), text);
+  }
+  assert.ok(exists(project, '.agent', 'skills', 'debugging', 'SKILL.md'));
+  assert.ok(exists(project, '.agent', 'skills', 'test-strategy', 'SKILL.md'));
+  assert.match(ok('status'), /test-strategy +current/);
+  assert.ok(result.out.includes('RAW-MODE-OFF'));
+  assert.ok(!result.out.includes('RAW-MODE-OFF-WHILE-READING'));
+
+  // Edited copies are kept, and a collection is never half applied.
+  fs.appendFileSync(path.join(project, '.agent', 'skills', 'debugging', 'triage.md'), 'mine\n');
+  const kept = session(runIn, project, ['\r', '\r', CTRL_C]);
+  assert.ok(kept.out.includes('Nothing copied, kept 1 of yours'), kept.out);
+  assert.match(read(project, '.agent', 'skills', 'debugging', 'triage.md'), /mine/);
+  assert.ok(!kept.out.includes('RAW-MODE-OFF-WHILE-READING'), 'ctrl+c leaves in the safe order too');
+  assert.equal(cli('preset', 'create', 'pair', '--items', 'debugging,git-workflow').code, 0);
+  const shiftTab = '\x1b[Z';
+  // The second collection is "pair", which holds the edited skill.
+  const preset = session(runIn, project, [shiftTab, shiftTab, shiftTab, '\x1b[B', '\r', '\r', CTRL_C]);
+  assert.ok(preset.out.includes('Nothing can be copied while edited files are in the way.'), preset.out);
+  assert.ok(!exists(project, '.agent', 'skills', 'git-workflow'));
 });

@@ -4,7 +4,13 @@ import { PassThrough } from 'node:stream';
 const keys = JSON.parse(process.env.VOIDSPELL_KEYS);
 const input = new PassThrough();
 input.isTTY = true;
-input.setRawMode = () => {};
+// On Windows, leaving raw mode before reading has stopped can crash the shell (exit code 259).
+let stopped = false;
+input.on('pause', () => process.nextTick(() => { stopped = true; }));
+input.on('resume', () => { stopped = false; });
+input.setRawMode = (on) => {
+  if (!on) process.stdout.write(stopped ? 'RAW-MODE-OFF' : 'RAW-MODE-OFF-WHILE-READING');
+};
 Object.defineProperty(process, 'stdin', { value: input, configurable: true });
 Object.assign(process.stdout, { isTTY: true, columns: 80, rows: 24, getColorDepth: () => 1 });
 

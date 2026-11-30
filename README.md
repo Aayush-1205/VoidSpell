@@ -8,8 +8,6 @@ Keep your agent skills and style docs in one place, find them with search and fi
 
 Needs Node 20 or later. Fetching from a repository also needs Git.
 
-Once the package is published:
-
 ```powershell
 npm install -g voidspell
 ```
@@ -34,6 +32,7 @@ voidspell
 | `Space` | Select. Right after a filter, it starts the next search word; press again to select |
 | `→` | Preview |
 | `Enter` | Review, then copy or apply |
+| `a` | On the review and result screens: tick or clear all related skills |
 | `Esc` | One step back: clear the search, leave the category, then quit |
 
 The line above the list shows where you are, such as the category's position and item count. In the list, `✓` marks items already in this project, `★` favorites, and `[mine]`, `[fetched]` or `[doc]` anything that is not a built-in skill. `↑ 3 more` and `↓ 9 more` show that the list continues.
@@ -64,6 +63,14 @@ If another color shows instead of violet, your terminal does not display those s
 | Built-in library (inside the package) | Skills, docs and presets shipped with VoidSpell | Updates to the package |
 | Your vault, `~/.voidspell/` | Your own and fetched skills, docs, presets, tags | You. Package updates leave it alone |
 | A project's `.agent/` | Copies used by that project | VoidSpell and you |
+
+### Copying from the palette
+
+1. **Review.** Each item shows whether it is new, will be updated, or has edits that will be kept. Related skills are listed below; tick the ones you also want with `Space`.
+2. **Result.** After `Enter`, the palette stays open and shows what was copied. Related skills you have not added are offered again: tick them and press `Enter`, or press `←` to go back to the list.
+3. When you quit, the terminal lists what was copied.
+
+A collection with package setup switched on (`s`) closes the palette first, because the setup asks for confirmation and prints its own output.
 
 ## Your own skills and docs
 

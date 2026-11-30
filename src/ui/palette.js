@@ -15,7 +15,8 @@ export const VIEWS = [
 export function createState({ categories, items }, installed = new Set(), { presets = [], outdated = new Set() } = {}) {
   return {
     categories, items, presets, installed, outdated, query: '', category: null, tab: 0, cursor: 0, selected: new Set(),
-    view: 'list', scroll: 0, preview: [], setup: false, menu: null, effect: null, message: '', done: null,
+    view: 'list', scroll: 0, preview: [], menu: null, effect: null, message: '', done: null,
+    review: null, result: null, copied: [], guide: null,
   };
 }
 
@@ -149,7 +150,7 @@ export function refresh(state, { library, installed, outdated, presets }, messag
   const before = visible(state)[state.cursor]?.name;
   const names = new Set(library.items.map((item) => item.name));
   const next = {
-    ...state, categories: library.categories, items: library.items, installed, outdated, presets,
+    ...state, categories: library.categories, items: library.items, installed, outdated, presets, review: null, result: null,
     selected: new Set([...state.selected].filter((name) => names.has(name))), view: 'list', menu: null, effect: null, message,
   };
   const rows = visible(next);
@@ -157,22 +158,87 @@ export function refresh(state, { library, installed, outdated, presets }, messag
   return { ...next, cursor: at >= 0 ? at : clamp(state.cursor, Math.max(0, rows.length - 1)) };
 }
 
-export function reduce(state, key, text, loadPreview = () => []) {
+/** What copying would do, judged from the screen's own data. The running palette asks the project instead. */
+function guessPlan(state, { names = [], preset }) {
+  const collection = state.presets.find((p) => p.name === preset);
+  const all = [...new Set([...(collection?.items || []), ...names])];
+  const picked = state.items.filter((item) => all.includes(item.name));
+  const related = [...new Set(picked.flatMap((item) => item.related || []))]
+    .filter((name) => !all.includes(name) && !state.installed.has(name))
+    .map((name) => state.items.find((item) => item.name === name))
+    .filter(Boolean);
+  return {
+    rows: all.map((name) => ({ name, action: state.installed.has(name) ? 'update' : 'install' })),
+    related, commands: collection?.commands || [], refused: false,
+  };
+}
+
+/** A review or result screen: the rows can be scrolled, and related items ticked. */
+const sheet = (data) => ({ ...data, cursor: data.related.length ? data.rows.length : 0, checked: [] });
+
+/** Moving and ticking on a review or result screen; null when the key means something else. */
+function onSheet(page, name, text) {
+  const last = page.rows.length + page.related.length - 1;
+  const move = (n) => ({ ...page, cursor: clamp(page.cursor + n, Math.max(0, last)) });
+  if (name === 'up') return move(-1);
+  if (name === 'down') return move(1);
+  if (name === 'pageup') return move(-10);
+  if (name === 'pagedown') return move(10);
+  if (name === 'space') {
+    const item = page.related[page.cursor - page.rows.length];
+    if (!item) return page;
+    const checked = page.checked.includes(item.name) ? page.checked.filter((n) => n !== item.name) : [...page.checked, item.name];
+    return { ...page, checked };
+  }
+  if (text === 'a') {
+    const every = page.related.map((item) => item.name);
+    return { ...page, checked: page.checked.length === every.length ? [] : every };
+  }
+  return null;
+}
+
+function reduceReview(state, next, name, text) {
+  const page = state.review;
+  const moved = onSheet(page, name, text);
+  if (moved) return { ...next, review: moved };
+  if (text === 's' && page.preset && page.commands.length) return { ...next, review: { ...page, setup: !page.setup } };
+  if (BACK.includes(name)) return { ...next, view: 'list', review: null };
+  if (name !== 'return') return next;
+  if (page.refused) return { ...next, message: 'Nothing can be copied while edited files are in the way.' };
+  if (!page.preset) return { ...next, effect: { type: 'copy', names: [...page.names, ...page.checked] } };
+  // Setup runs third-party tools and asks first, so it needs the plain terminal.
+  if (page.setup) return { ...next, done: { action: 'preset', name: page.preset, setup: true, names: page.checked } };
+  return { ...next, effect: { type: 'copy', preset: page.preset, names: page.checked } };
+}
+
+function reduceResult(state, next, name, text) {
+  const page = state.result;
+  const moved = onSheet(page, name, text);
+  if (moved) return { ...next, result: moved };
+  if (name === 'return' && page.checked.length) return { ...next, effect: { type: 'copy', names: page.checked } };
+  return name === 'return' || BACK.includes(name) ? { ...next, view: 'list', result: null } : next;
+}
+
+/** The state after copying: the result screen, over fresh project data. */
+export function copiedState(state, data, result) {
+  const added = result.rows.filter((row) => !result.refused && (row.action === 'install' || row.action === 'update'));
+  // Related skills offered on the last result and not taken are still offered.
+  const known = new Set([...result.related.map((item) => item.name), ...result.rows.map((row) => row.name)]);
+  const earlier = (state.result?.related || []).filter((item) => !known.has(item.name) && !data.installed.has(item.name));
+  return {
+    ...refresh(state, data), view: 'result', result: sheet({ ...result, related: [...result.related, ...earlier] }), selected: new Set(),
+    copied: [...new Set([...state.copied, ...added.map((row) => row.name)])], guide: result.guide?.file || state.guide,
+  };
+}
+
+export function reduce(state, key, text, loadPreview = () => [], plan = (request) => guessPlan(state, request)) {
   const next = { ...state, message: '' };
   const name = key?.name === 'enter' ? 'return' : key?.name;
   if (key?.ctrl && name === 'c') return { ...next, done: { action: 'quit' } };
   const presets = tabOf(state) === 'presets';
   if (state.view === 'menu') return reduceMenu(state, next, name, key, text);
-  if (state.view === 'review') {
-    if (presets) {
-      const preset = visible(state)[state.cursor];
-      if (name === 'return') return { ...next, done: { action: 'preset', name: preset.name, setup: state.setup } };
-      if (text === 's' && preset.commands.length) return { ...next, setup: !state.setup };
-    } else if (name === 'return') {
-      return { ...next, done: { action: 'add', names: chosen(state).map((i) => i.name) } };
-    }
-    return BACK.includes(name) ? { ...next, view: 'list', setup: false } : next;
-  }
+  if (state.view === 'review') return reduceReview(state, next, name, text);
+  if (state.view === 'result') return reduceResult(state, next, name, text);
   if (state.view === 'preview') {
     const last = Math.max(0, state.preview.length - 1);
     if (name === 'up') return { ...next, scroll: clamp(state.scroll - 1, last) };
@@ -218,7 +284,15 @@ export function reduce(state, key, text, loadPreview = () => []) {
   if (name === 'right') return current ? { ...next, view: 'preview', scroll: 0, preview: loadPreview(current) } : next;
   if (name === 'return') {
     const ready = presets ? current : chosen(state).length;
-    return ready ? { ...next, view: 'review', setup: false } : { ...next, message: 'Nothing to copy.' };
+    if (!ready) return { ...next, message: 'Nothing to copy.' };
+    const request = presets ? { preset: current.name } : { names: chosen(state).map((item) => item.name) };
+    try {
+      return { ...next, view: 'review', review: { names: [], ...request, setup: false, ...sheet(plan(request)) } };
+    } catch (error) {
+      // A collection naming a missing item, for example.
+      if (!(error instanceof UserError)) throw error;
+      return { ...next, message: error.message };
+    }
   }
   if (name === 'escape') {
     // One step back at a time: the search, then the category, then out.
@@ -371,6 +445,82 @@ const MENU_HINTS = {
   name: 'enter create  ← back', confirm: 'enter delete  ← keep it',
 };
 
+const PLANNED = {
+  install: 'new', update: 'will update', current: 'already up to date', adopt: 'already here',
+  edited: 'edited here, will be kept', conflict: 'other files here, will be kept',
+};
+const DONE = {
+  install: 'added', update: 'updated', current: 'already up to date', adopt: 'recorded',
+  edited: 'kept: you edited it', conflict: 'kept: other files there',
+};
+const changes = (rows) => rows.filter((row) => row.action === 'install' || row.action === 'update').length;
+const kept = (rows) => rows.filter((row) => row.action === 'edited' || row.action === 'conflict').length;
+
+function resultTitle({ rows, refused }) {
+  if (refused) return 'Nothing was copied';
+  const added = changes(rows);
+  const skipped = kept(rows) ? `, kept ${kept(rows)} of yours` : '';
+  if (added) return `✔ Copied ${count(added)}${skipped}`;
+  return skipped ? `Nothing copied${skipped}` : '✔ Everything is already up to date';
+}
+
+/** The review before copying, and the result after it. */
+function sheetLines(state, { rows, width, target }, colors, heading, rule) {
+  const { accent, hint, selected } = colors;
+  const done = state.view === 'result';
+  const page = done ? state.result : state.review;
+  const nameWidth = Math.max(4, Math.min(28, width - 8));
+  const named = (name) => fit(name, nameWidth).padEnd(nameWidth);
+  const title = done ? resultTitle(page)
+    : page.preset ? `Apply collection ${page.preset}` : `Copy ${count(page.rows.length)}`;
+  const lines = [heading(title), rule, hint(fit(`${done ? 'In   ' : 'Into '}  ${target}`, width))];
+  if (done && page.guide?.file) lines.push(hint(fit(`Guide  ${page.guide.file.split(/[\\/]/).pop()} lists what is installed`, width)));
+  if (done && page.guide?.note) lines.push(...wrap(page.guide.note, width, 2).map((line) => hint(line)));
+  lines.push('');
+
+  const entries = [];
+  const add = (index, row) => entries.push({
+    item: true, current: index === page.cursor, text: index === page.cursor ? selected(row.padEnd(width)) : row,
+  });
+  page.rows.forEach(({ name, action }, index) => {
+    const blocked = action === 'edited' || action === 'conflict';
+    const mark = blocked || (done && page.refused) ? '!' : done ? '✔' : '•';
+    const label = done && page.refused ? (blocked ? DONE[action] : 'not copied') : (done ? DONE : PLANNED)[action];
+    add(index, fit(` ${mark} ${named(name)}  ${label}`, width));
+  });
+  if (page.related.length) {
+    entries.push({ text: '' });
+    entries.push({ text: accent(fit(done ? 'Add related skills too?' : 'Also add related skills (optional)', width)) });
+    page.related.forEach((item, index) => {
+      const mark = page.checked.includes(item.name) ? '◉' : '○';
+      add(page.rows.length + index, fit(` ${mark} ${named(item.name)}  ${width >= 60 ? item.useWhen || '' : ''}`, width));
+    });
+  }
+
+  const setup = [];
+  if (page.commands.length) {
+    const label = done ? 'Optional setup, not run:' : page.setup ? 'Setup WILL run after you confirm:' : 'Setup is off. It would run:';
+    setup.push('', hint(fit(label, width)), ...page.commands.map((command) => fit(`  ${command}`, width)));
+  }
+
+  const ticked = page.checked.length;
+  const enter = done ? (ticked ? `enter add ${count(ticked, 'skill')}` : 'enter done')
+    : `enter copy${ticked ? ` +${ticked} related` : ''}`;
+  const keys = [
+    hintLine([
+      ['↑↓ move', 2], page.related.length && ['space tick related', 0], page.related.length && ['a all', 1],
+      !done && page.preset && page.commands.length && ['s setup on/off', 0],
+    ], width),
+    hintLine([[enter, 0], [done ? '← back to list' : '← back', 0], done && ['ctrl+c quit', 2]], width),
+  ];
+  if (state.message) keys[0] = state.message;
+  const footer = [rule, ...keys.map((line) => hint(fit(line, width)))];
+  const body = lines.slice(0, Math.max(2, rows - footer.length - 1));
+  const room = Math.max(1, rows - body.length - footer.length - setup.length);
+  body.push(...windowed(entries, room, width, hint), ...setup);
+  return [...body.slice(0, rows - footer.length), ...footer];
+}
+
 /** The "Add to" screen. */
 function menuLines(state, { rows, width }, colors, heading, rule) {
   const { hint, selected } = colors;
@@ -404,7 +554,9 @@ export function render(state, { columns = 80, rows = 24, target = '', colors = t
   const presets = tabOf(state) === 'presets';
   const heading = (text) => `${accent('◆ VoidSpell ›')} ${bold(fit(text, width - 14))}`;
   const lines = [];
-  if (state.view === 'menu') {
+  if (state.view === 'review' || state.view === 'result') {
+    lines.push(...sheetLines(state, { rows, width, target }, colors, heading, rule));
+  } else if (state.view === 'menu') {
     lines.push(...menuLines(state, { rows, width }, colors, heading, rule));
   } else if (state.view === 'preview') {
     const current = visible(state)[state.cursor];
@@ -414,28 +566,6 @@ export function render(state, { columns = 80, rows = 24, target = '', colors = t
     const last = Math.min(state.preview.length, state.scroll + room);
     const range = `lines ${Math.min(state.scroll + 1, last)}–${last} of ${state.preview.length}`;
     lines.push(rule, hint(fit(`↑↓ scroll  space page  ← back to list   ${range}`, width)));
-  } else if (state.view === 'review' && presets) {
-    const preset = visible(state)[state.cursor];
-    lines.push(heading(`Apply collection ${preset.name}`), rule, hint(fit(`To ${target}`, width)), '');
-    const room = Math.max(1, rows - 12);
-    lines.push(...preset.items.slice(0, room).map((n) => fit(`  ◉ ${n}${state.installed.has(n) ? '  (installed: will update)' : ''}`, width)));
-    if (preset.items.length > room) lines.push(hint(`  and ${preset.items.length - room} more`));
-    if (preset.commands.length) {
-      lines.push('', hint(fit(state.setup ? 'Setup WILL run after you confirm:' : 'Setup is off. It would run:', width)));
-      lines.push(...preset.commands.map((c) => fit(`  ${c}`, width)));
-    }
-    lines.push(rule, hint(fit(`enter apply  ${preset.commands.length ? 's setup on/off  ' : ''}← back`, width)));
-  } else if (state.view === 'review') {
-    const picks = chosen(state);
-    const names = new Set(picks.map((i) => i.name));
-    const related = [...new Set(picks.flatMap((i) => i.related || []))].filter((n) => !names.has(n) && !state.installed.has(n));
-    lines.push(heading(`Copy ${picks.length} item${picks.length === 1 ? '' : 's'}`), rule);
-    lines.push(hint(fit(`To ${target}`, width)), '');
-    const room = Math.max(1, rows - 11);
-    lines.push(...picks.slice(0, room).map((i) => fit(`  ◉ ${i.name}${state.installed.has(i.name) ? '  (installed: will update)' : ''}`, width)));
-    if (picks.length > room) lines.push(hint(`  and ${picks.length - room} more`));
-    if (related.length) lines.push('', hint('Related, not copied:'), ...wrap(related.join(', '), width - 2, 3).map((l) => `  ${l}`));
-    lines.push(rule, hint(fit('enter copy  ← back', width)));
   } else {
     const list = visible(state);
     const picked = state.selected.size ? `  ${state.selected.size} selected` : '';
@@ -485,7 +615,7 @@ function previewOf(item) {
 }
 
 /** Runs the palette on the alternate screen and resolves with what the user chose. */
-export function openPalette({ library, installed, outdated, presets, target, organize, reload }) {
+export function openPalette({ library, installed, outdated, presets, target, organize, copy, reload }) {
   const { stdin, stdout } = process;
   let state = createState(library, installed, { presets, outdated });
   const draw = () => {
@@ -493,33 +623,42 @@ export function openPalette({ library, installed, outdated, presets, target, org
     // The cursor is hidden on every draw: some terminals bring it back.
     stdout.write(`\x1b[?25l\x1b[H${lines.map((line) => `${line}\x1b[K`).join('\n')}\x1b[J`);
   };
-  // Saves what the menu asked for and stays open. A refused change is shown, not thrown.
+  // Copies or saves what was asked for and stays open. A refused change is shown, not thrown.
   const apply = (asked) => {
-    let message;
     try {
-      message = organize(asked.effect);
+      if (asked.effect.type === 'copy') {
+        const result = copy(asked.effect);
+        return copiedState(asked, reload(), result);
+      }
+      const message = organize(asked.effect);
+      return refresh(asked, reload(), message);
     } catch (error) {
       if (!(error instanceof UserError) && !error.code) throw error;
-      message = error.message;
+      return refresh(asked, reload(), error.message);
     }
-    return refresh(asked, reload(), message);
   };
   return new Promise((resolve, reject) => {
-    const restore = () => {
+    // Order matters on Windows. Leaving raw mode while the keyboard is still being read starts a
+    // normal read, and cancelling that one on exit can crash the shell (exit code 259). So reading
+    // stops first, and raw mode is switched off once it has stopped.
+    const leave = (finish) => {
       stdin.off('keypress', onKey);
       stdout.off('resize', draw);
-      if (stdin.isTTY) stdin.setRawMode(false);
-      stdin.pause();
       stdout.write('\x1b[?25h\x1b[?1049l');
+      stdin.pause();
+      setImmediate(() => {
+        if (stdin.isTTY) stdin.setRawMode(false);
+        finish();
+      });
     };
     function onKey(text, key) {
       try {
-        state = reduce(state, key, text, previewOf);
+        state = reduce(state, key, text, previewOf, (request) => copy(request, { dry: true }));
         if (state.effect) state = apply(state);
-        if (state.done) { restore(); resolve(state.done); } else draw();
+        if (state.done) leave(() => resolve({ ...state.done, copied: state.copied, guide: state.guide }));
+        else draw();
       } catch (error) {
-        restore();
-        reject(error);
+        leave(() => reject(error));
       }
     }
     readline.emitKeypressEvents(stdin);

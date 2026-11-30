@@ -18,12 +18,6 @@ Sources and licenses were checked in November 2026. The folder lists show where 
 | [vercel-labs/skills](https://github.com/vercel-labs/skills) | Copyright (c) 2026 Vercel, Inc. | `find-skills` |
 | [shadcn-ui/ui](https://github.com/shadcn-ui/ui) | Copyright (c) 2023 shadcn | `shadcn` |
 
-## Project without a license file
-
-| Project | What is known | Material in `library/skills/` |
-| ------- | ------------- | --------------------- |
-| [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) | Its README states "MIT". No license file or copyright line was found. Credit: Vercel | `nextjs-react-expert`, `web-design-guidelines` |
-
 ## Other material
 
 Some files quote, link to or describe the work of others, for example documentation excerpts in `skill-system/writing`, and descriptions of websites, fonts and tools in `design-taste-frontend`. Rights to that material, and to all product names and trademarks, belong to their owners. This project is not affiliated with or endorsed by any of them.

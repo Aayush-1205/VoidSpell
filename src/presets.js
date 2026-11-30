@@ -103,6 +103,12 @@ function resolveItems(preset, items) {
   return found;
 }
 
+/** A preset's items, which must all exist, and the setup commands it would run here. */
+export function presetItems(name, cwd) {
+  const preset = requirePreset(name);
+  return { items: resolveItems(preset, library().items), commands: setupCommands(preset, cwd) };
+}
+
 function runSetup(commands, cwd) {
   for (const command of commands) {
     say(`\n> ${command}`);
