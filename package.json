@@ -1,7 +1,20 @@
 {
   "name": "voidspell",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Cast the right skill into any project. A terminal grimoire for AI coding agents.",
+  "keywords": [
+    "ai",
+    "ai-agents",
+    "agent-skills",
+    "skills",
+    "coding-agent",
+    "claude-code",
+    "cli",
+    "terminal",
+    "tui",
+    "developer-tools",
+    "prompt-engineering"
+  ],
   "license": "MIT",
   "author": "Aayush-1205",
   "homepage": "https://github.com/Aayush-1205/VoidSpell#readme",
