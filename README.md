@@ -2,6 +2,8 @@
 
 **Cast the right skill into any project. A terminal grimoire for AI coding agents.**
 
+VoidSpell is an **agent skills manager** for the command line: browse a built-in skill library, fetch `SKILL.md` skills from GitHub, and install them into any project from a terminal UI.
+
 AI coding agents work better when they have **skills**: folders with a `SKILL.md` that tells the agent how to do a job such as debugging, designing an API or animating with GSAP. Those skills tend to end up scattered across projects, copied by hand and slowly going stale.
 
 VoidSpell keeps them in one place. It ships with a ready-made skill library, stores your own beside it, and copies exactly what a project needs into its `.agent/` folder, with a guide file that tells the agent which skill to use when.
@@ -19,6 +21,7 @@ voidspell
 - [Features](#features)
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Use it with your AI coding agent](#use-it-with-your-ai-coding-agent)
 - [The command palette](#the-command-palette)
 - [What is in the library](#what-is-in-the-library)
 - [Collections](#collections)
@@ -28,6 +31,7 @@ voidspell
 - [Commands](#commands)
 - [Where things live](#where-things-live)
 - [Safety](#safety)
+- [Common questions](#common-questions)
 - [Colors and terminals](#colors-and-terminals)
 - [Contributing and maintaining](#contributing-and-maintaining)
 - [License](#license)
@@ -106,6 +110,19 @@ voidspell status
 voidspell update
 ```
 
+## Use it with your AI coding agent
+
+Skills are plain folders, so any agent that can read files in your project can use them. There is no plugin to install.
+
+| Your agent | What to do |
+| ---------- | ---------- |
+| Claude Code | Copy into its skills folder: `voidspell add debugging --dir .claude/skills`. The palette takes `--dir` too |
+| An agent with a rules file, such as `AGENTS.md` | Copy to the default `.agent/` folder and add the line below to that file |
+
+```text
+Before a task, read .agent/ARCHITECTURE.md and use the skill it points to.
+```
+
 ## The command palette
 
 ```text
@@ -158,20 +175,20 @@ In the list, `●` marks selected items, `✓` items already in this project and
 3. **Quit.** The terminal lists what was copied.
 
 ```text
-◆ VoidSpell › ✔ Copied 2 items
-──────────────────────────────────────────────────────────────────────────
-In     my-project\.agent
-Guide  ARCHITECTURE.md lists what is installed
+ VoidSpell  ›  ✔ Copied 2 items
+────────────────────────────────────────────────────────────────────────────
+ In     my-project\.agent
+ Guide  ARCHITECTURE.md lists what is installed
 
- ✔ api-design                  added
- ✔ server-development          added
+  ✔ api-design                      added
+  ✔ server-development              added
 
-Add related skills too?
- ○ database-design             Schemas, indexes, ORM choice, query design…
- ○ security-assessment         Handling untrusted input, auth, secrets or…
-──────────────────────────────────────────────────────────────────────────
-↑↓ move  space tick related  a all
-enter done  ← back to list  ctrl+c quit
+ Add related skills too?
+› ○ security-assessment             Handling untrusted input, auth, secrets…
+  ○ database-design                 Schemas, indexes, ORM choice, query des…
+────────────────────────────────────────────────────────────────────────────
+ enter done   esc back to list   ctrl+c quit
+ space tick related   1 all   ↑↓ move
 ```
 
 ### Organizing
@@ -301,17 +318,17 @@ voidspell fetch https://github.com/owner/repo/blob/main/skills/skill-name/SKILL.
 You see what it is before anything is saved:
 
 ```text
-◆ VoidSpell › Fetch
-──────────────────────────────────────────────────────────────────────────
+ VoidSpell  ›  Fetch
+────────────────────────────────────────────────────────────────────────────
  skill-name                       owner/repo
  What the skill says it is for.
 
- Includes   SKILL.md, 1 license file, 2 reference files
- License    LICENSE
+ Includes    SKILL.md, 1 license file, 2 reference files
+ License     LICENSE
  Read it before using: agents follow what a skill says.
-──────────────────────────────────────────────────────────────────────────
-2 read files  3 SKILL.md only  4 more skills
-enter save to my library  1 this project instead  esc cancel
+────────────────────────────────────────────────────────────────────────────
+ enter save to my library   1 this project instead   esc cancel
+ 2 read files   3 SKILL.md only   4 more skills
 ```
 
 | Key | Does |
@@ -409,10 +426,10 @@ Run `voidspell help` to see every command and option.
 | `--dir <path>` | Use another skills folder instead of `.agent/skills` |
 | `--dry-run` | Show what would change |
 | `--yes` | Confirm without asking; it does not overwrite your edits |
-
-Other questions in the terminal are answered with `1` for yes, or `Enter` for no.
 | `--force` | Overwrite or remove files you edited |
 | `--json` | Machine-readable output for `list`, `search`, `show`, `status` and presets |
+
+Other questions in the terminal are answered with `1` for yes, or `Enter` for no.
 
 ## Where things live
 
@@ -429,6 +446,24 @@ Other questions in the terminal are answered with `1` for yes, or `Enter` for no
 - **Collections cannot hide commands.** They can name npm packages and shadcn components only.
 - **Writes stay inside your project**, including through links.
 - **Read skills before trusting them.** An agent follows what a skill says.
+
+## Common questions
+
+### What is an agent skill?
+
+A folder with a `SKILL.md` file: a name, a description of when to use it, and instructions an AI coding agent follows. It can include reference files and scripts.
+
+### How do I install a skill from GitHub?
+
+Run `voidspell fetch` with the link, or with `owner/repo@skill`. You see what is inside before it is saved. See [Fetching skills](#fetching-skills).
+
+### Can I manage my own skills?
+
+Yes. Create or import them once, then copy them into any project. See [Your own skills and docs](#your-own-skills-and-docs).
+
+### Does it send my files anywhere?
+
+VoidSpell has no account and collects nothing. It goes online only to fetch what you ask for, and when you run a collection's setup commands.
 
 ## Colors and terminals
 
