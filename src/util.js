@@ -149,5 +149,5 @@ export async function ask(question) {
 export async function confirm(question, flags) {
   if (flags.yes) return true;
   if (!interactive()) fail(`${question} Run again with --yes to confirm.`);
-  return /^y(es)?$/i.test(await ask(`${question} [y/N] `));
+  return /^(1|y(es)?)$/i.test(await ask(`${question} (1 = yes, Enter = no) `));
 }

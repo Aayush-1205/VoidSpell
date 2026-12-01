@@ -43,7 +43,7 @@ voidspell
 | **Your own vault** | Create, import and save skills and docs that survive package updates |
 | **Organizing** | Categories, tags, favorites and your own collections |
 | **Safe updates** | Shows which copies are outdated and never overwrites your edits without `--force` |
-| **Fetching** | Adds skills from GitHub, a Git address, a folder or an `npx skills add` command, after showing you what is inside |
+| **Fetching** | Paste a link, see what is inside, press Enter. Works with GitHub, Git addresses, folders and `npx skills add` commands |
 | **No extras** | No dependencies, database, account or required token |
 
 ## Install
@@ -109,23 +109,33 @@ voidspell update
 ## The command palette
 
 ```text
-◆ VoidSpell  [Library]  Favorites  My items  Collections  Installed
-› ▏
-All categories · 7 categories · 42 items
-──────────────────────────────────────────────────────────────────────────
- DISCOVERY, PLANNING AND EXECUTION (5)
- ○ requirements-discovery      The request is vague, an idea needs shaping…
- ○ task-planning               Requirements are clear and the work needs a…
- ○ plan-execution              Carrying out a written plan, building a mul…
-   ↓ 39 more
-──────────────────────────────────────────────────────────────────────────
-type to search (word,word)  tab category  shift+tab view
-space select  ctrl+a add to  → preview  enter copy  esc quit
+ VoidSpell                                                                 Project: my-project
+ [Library]  Favorites  My items  Collections  Installed
+ › ▏Search, or paste a link
+ All  ·  42 items in 7 categories
+──────────────────────────────────────────────────────────────────────────────────────────────
+ Discovery, planning and execution  5     │ requirements-discovery
+›   requirements-discovery                │ Discovery, planning and execution
+    task-planning                         │
+    plan-execution                        │ Use it for
+    agent-coordination                    │ The request is vague, an idea needs shaping, or a
+    session-memory                        │ spec or PRD is needed
+                                          │
+ Code quality  7                          │ Not for
+    coding-standards                      │ Requests that are already clear
+    review-toolkit                        │
+    debugging                             │ Goes well with
+    test-strategy                         │ task-planning, architecture-and-docs
+   ↓ 33 more                              │
+──────────────────────────────────────────────────────────────────────────────────────────────
+ enter copy   space select   ctrl+a organize   tab category   ? help   esc quit
 ```
+
+In a wide window the list is on the left and everything about the highlighted skill is on the right. In a narrow one, the details sit under the list. Press `?` for all keys.
 
 | Key | Does |
 | --- | ---- |
-| type | Search. Separate words with commas; filters such as `tag:react` work too |
+| type | Search. Separate words with commas; filters such as `tag:react` work too. Paste a link and press `Enter` to fetch it |
 | `↑` `↓` | Move |
 | `Space` | Select. Right after a filter, it starts the next search word; press again to select |
 | `Tab` | Next category; after the last one, all categories |
@@ -134,11 +144,12 @@ space select  ctrl+a add to  → preview  enter copy  esc quit
 | `→` | Preview |
 | `Enter` | Review, then copy or apply |
 | `Ctrl+A` | Add to Favorites, a collection or another category |
-| `a` | On the review and result screens: tick or clear all related skills |
+| `1` to `4` | Choices on the review, result and fetch screens; each screen shows what they do |
 | `Esc` | One step back: clear the search, leave the category, then quit |
+| `?` | Show all keys |
 | `Ctrl+C` | Quit |
 
-In the list, `✓` marks items already in this project and `★` marks favorites. `[mine]`, `[fetched]` or `[doc]` label anything that is not a built-in skill.
+In the list, `●` marks selected items, `✓` items already in this project and `★` favorites. `mine`, `fetched` or `doc` label anything that is not a built-in skill.
 
 ### Copying
 
@@ -221,7 +232,7 @@ voidspell preset apply shadcn-icons --setup
 
 - Without `--setup`, nothing is installed; the commands are only shown.
 - With `--setup`, the commands are shown and run after you confirm. They download third-party packages, which can run code. The project's package manager is chosen from its lock file.
-- In the palette, press `s` on the review screen to switch setup on. The palette then closes so you can answer.
+- In the palette, press `2` on the review screen to switch setup on. The palette then closes so you can answer.
 - A collection is applied completely or not at all.
 
 Make your own, then add to it:
@@ -281,24 +292,52 @@ The same text works in the palette's search box.
 
 ## Fetching skills
 
-A source can be `owner/repo`, `owner/repo@skill`, a GitHub or skills.sh address, another Git address starting with `https://`, a local folder, or an `npx skills add ...` command.
-
-Add a skill to your vault:
+Paste a link to a skill:
 
 ```powershell
-voidspell fetch owner/repo@skill-name
+voidspell fetch https://github.com/owner/repo/blob/main/skills/skill-name/SKILL.md
 ```
 
-Add it to this project only:
+You see what it is before anything is saved:
+
+```text
+◆ VoidSpell › Fetch
+──────────────────────────────────────────────────────────────────────────
+ skill-name                       owner/repo
+ What the skill says it is for.
+
+ Includes   SKILL.md, 1 license file, 2 reference files
+ License    LICENSE
+ Read it before using: agents follow what a skill says.
+──────────────────────────────────────────────────────────────────────────
+2 read files  3 SKILL.md only  4 more skills
+enter save to my library  1 this project instead  esc cancel
+```
+
+| Key | Does |
+| --- | ---- |
+| `Enter` | Save to your library, ready for every project |
+| `1` | Save to this project only (with `--here` the two are swapped) |
+| `2` | Read the files; `Tab` moves to the next one |
+| `3` | Switch between `SKILL.md` only and the whole folder |
+| `4` | Pick from all the skills in the same source; skills it mentions are marked |
+| `Esc` | Back, or cancel without saving |
+
+- After saving, `1` adds the skill to this project and `2` changes its category. No other questions are asked.
+- If `SKILL.md` names other files, its whole folder is taken, so the skill is complete.
+- A skill with scripts needs `1` to confirm. A name you already use offers `1` replace or `2` another name.
+- In the palette, paste the link into the search box and press `Enter`.
+
+### Sources
+
+A source can be `owner/repo`, `owner/repo@skill`, a GitHub or skills.sh address, another Git address starting with `https://`, a local folder, or an `npx skills add ...` command:
 
 ```powershell
 voidspell fetch "npx skills add owner/repo --skill skill-name" --here
 ```
 
-- Before saving, you see the files, scripts, web hosts and license. Agents follow what a skill says, so read it first.
 - A pasted command is only read for its source and skill names. **It is never run**, and no script in a fetched skill is run.
-- A GitHub link ending in `SKILL.md` downloads only that file; add `--folder` for the whole folder.
-- Without a terminal, add `--yes`.
+- For scripts and other automation, `--yes` saves without screens. A `SKILL.md` link then takes that one file; add `--folder` for its folder.
 - `voidspell upstream check` looks for newer versions of what you fetched.
 
 ### Private repositories
@@ -355,8 +394,8 @@ Run `voidspell help` to see every command and option.
 
 | Command | Does |
 | ------- | ---- |
-| `voidspell fetch <source>` | Add to your vault (`--void`, the default) |
-| `voidspell fetch <source> --here` | Add to this project only |
+| `voidspell fetch <source>` | Look at a skill, then save it to your library |
+| `voidspell fetch <source> --here` | Save to this project only |
 | `voidspell upstream check` | Look for newer versions of fetched skills |
 | `voidspell upstream update [skill...]` | Update fetched skills |
 | `voidspell scan` | Find items missing from the index |
@@ -370,6 +409,8 @@ Run `voidspell help` to see every command and option.
 | `--dir <path>` | Use another skills folder instead of `.agent/skills` |
 | `--dry-run` | Show what would change |
 | `--yes` | Confirm without asking; it does not overwrite your edits |
+
+Other questions in the terminal are answered with `1` for yes, or `Enter` for no.
 | `--force` | Overwrite or remove files you edited |
 | `--json` | Machine-readable output for `list`, `search`, `show`, `status` and presets |
 
@@ -391,22 +432,26 @@ Run `voidspell help` to see every command and option.
 
 ## Colors and terminals
 
-VoidSpell uses your terminal's own magenta for its purple theme. Set `VOIDSPELL_COLOR` to change it:
+VoidSpell's theme is purple. It uses exact shades where the terminal supports them, and checks that text stays readable on dark backgrounds. Set `VOIDSPELL_THEME` to `light` for a light terminal.
+
+`VOIDSPELL_COLOR` overrides the automatic choice:
 
 | Value | Colors |
 | ----- | ------ |
-| `basic` (default) | The terminal's magenta |
-| `256` | Violet shades from the 256-color set |
-| `truecolor` | Exact violet shades |
+| `truecolor` | Exact purple shades |
+| `256` | The closest of 256 colors |
+| `basic` | The terminal's own 16 colors; purple depends on its theme |
 | `off` | None; `NO_COLOR` does the same |
 
-```powershell
-$env:VOIDSPELL_COLOR = "truecolor"; voidspell
+### Purple shows as another color
+
+Editors based on VS Code can run their terminal in an older mode (winpty) that passes on only 16 colors, so the editor's theme decides what "magenta" looks like. VoidSpell says so when it starts. To fix it, add this to the editor's settings and open a new terminal:
+
+```json
+"terminal.integrated.windowsEnableConpty": true
 ```
 
-If another color shows instead of violet, your terminal does not display those shades; use the default.
-
-In editors based on VS Code, turning `terminal.integrated.windowsEnableConpty` off can leave a second cursor visible in the palette. Turning it on hides it.
+That mode also hides the extra cursor in the palette. `voidspell doctor` reports the problem.
 
 ## Contributing and maintaining
 

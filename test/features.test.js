@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { setupCommands, validatePreset } from '../src/presets.js';
 import { parseQuery, search } from '../src/query.js';
 import { copiedState, createState, menuEntries, reduce, refresh, render, VIEWS, visible } from '../src/ui/palette.js';
-import { theme } from '../src/ui/theme.js';
+import { SELECTION, SHADES, theme, usesWinpty } from '../src/ui/theme.js';
 import { exists, read, repo, sandbox, write } from './helpers.js';
 
 const { folder, world } = sandbox();
@@ -234,7 +234,7 @@ test('palette views and presets, with setup off until switched on', () => {
   assert.deepEqual(shown(), ['set'], 'Presets');
   box.press('return');
   assert.match(render(box.state, { colors: theme({ NO_COLOR: '1' }, 24) }).join('\n'), /Setup is off/);
-  box.press('s', 's');
+  box.press('2', '2');
   box.press('return');
   assert.deepEqual(box.state.done, { action: 'preset', name: 'set', setup: true, names: [] });
   const installed = pressing(createState(data, new Set(['testing'])));
@@ -242,22 +242,48 @@ test('palette views and presets, with setup off until switched on', () => {
   assert.deepEqual(visible(installed.state).map((i) => i.name), ['testing']);
 });
 
-test('colors stay purple unless another mode is chosen', () => {
-  const codes = (env, depth = 24) => {
-    const { accent, hint, selected } = theme(env, depth);
-    return [accent, hint, selected].map((paint) => /^\x1b\[([\d;]+)m/.exec(paint('x'))?.[1] || '').join(' ');
+test('colors: exact purple where the terminal can show it, readable fallbacks elsewhere', () => {
+  const codes = (env, depth = 24, options) => {
+    const { accent, hint, selected } = theme(env, depth, options);
+    return [accent, hint, selected].map((paint) => /^\x1b\[([\d;]+)m/.exec(paint('x'))?.[1] || '-').join(' ');
   };
-  const magenta = '95 35 45;97';
-  for (const depth of [4, 8, 24]) assert.equal(codes({}, depth), magenta);
-  assert.equal(codes({ VOIDSPELL_COLOR: 'nonsense' }), magenta);
-  assert.equal(codes({ VOIDSPELL_COLOR: 'constructor' }), magenta);
-  assert.equal(codes({ VOIDSPELL_COLOR: '256' }), '38;5;99 38;5;141 48;5;92;38;5;231');
-  assert.match(codes({ VOIDSPELL_COLOR: 'TrueColor' }), /^38;2;139;92;246 /);
+  const exact = '38;2;196;167;255 38;2;168;160;192 48;2;109;40;217;38;2;255;255;255';
+  const indexed = '38;5;183 38;5;146 48;5;55;38;5;231';
+  // Sixteen colors: secondary text keeps the terminal's own color, so it stays readable.
+  const basic = '95 - 45;97';
+  assert.equal(codes({}, 24), exact);
+  assert.equal(codes({}, 8), indexed);
+  assert.equal(codes({}, 4), basic);
+  assert.equal(codes({}, 24, { limited: true }), basic);
+  assert.equal(codes({ VOIDSPELL_COLOR: 'TrueColor' }, 24, { limited: true }), exact, 'a chosen mode wins');
+  assert.equal(codes({ VOIDSPELL_COLOR: 'constructor' }), exact);
+  assert.equal(codes({ VOIDSPELL_COLOR: '256' }), indexed);
+  assert.match(codes({ VOIDSPELL_THEME: 'light' }), /^38;2;91;33;182 /);
   // Without color only the selected row is marked, by swapping foreground and background.
   for (const [env, depth] of [
     [{ VOIDSPELL_COLOR: 'off' }, 24], [{ NO_COLOR: '1', VOIDSPELL_COLOR: 'truecolor' }, 24], [{ TERM: 'dumb' }, 24],
     [{ VOIDSPELL_COLOR: 'truecolor' }, 1],
-  ]) assert.equal(codes(env, depth), '  7', JSON.stringify(env));
+  ]) assert.equal(codes(env, depth), '- - 7', JSON.stringify(env));
+  assert.equal(usesWinpty({}, 'linux'), false);
+  assert.equal(usesWinpty({ WT_SESSION: '1' }, 'win32'), false);
+});
+
+test('colors: every text shade is readable against its background', () => {
+  const light = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+  for (const [tone, backgrounds] of [['dark', ['#000000', '#1e1e1e', '#282c34']], ['light', ['#ffffff', '#f3f3f3']]]) {
+    for (const [role, shade] of Object.entries(SHADES[tone])) {
+      if (role === 'rule') continue; // lines carry no text
+      for (const background of backgrounds) {
+        assert.ok(contrast(shade, background) >= 4.5, `${tone} ${role} on ${background}: ${contrast(shade, background).toFixed(2)}`);
+      }
+    }
+  }
+  assert.ok(contrast(SELECTION.text, SELECTION.background) >= 4.5);
 });
 
 const screen = (state, size = {}) => render(state, { columns: 80, rows: 24, colors: theme({ NO_COLOR: '1' }, 24), ...size })
@@ -265,22 +291,22 @@ const screen = (state, size = {}) => render(state, { columns: 80, rows: 24, colo
 
 test('palette shows where you are and goes back one step at a time', () => {
   const box = pressing(createState(data));
-  assert.match(screen(box.state), /All categories · 2 categories · 2 items/);
+  assert.match(screen(box.state), /All  ·  2 items in 2 categories/);
   box.press('left');
   assert.equal(box.state.category, null);
   box.press('tab');
-  assert.match(screen(box.state), /‹ All \(2\) +Alpha +1 of 2 · 1 item\n/);
-  assert.match(screen(box.state), /← all categories .*esc back/);
+  assert.match(screen(box.state), /‹ All +Alpha +· +1 of 2 +· +1 item\n/);
+  assert.match(screen(box.state), /tab next +← all +\? help +esc back/);
   box.press('tab');
-  assert.match(screen(box.state), /Beta +2 of 2 · 1 item/);
+  assert.match(screen(box.state), /Beta +· +2 of 2 +· +1 item/);
   box.press('tab');
-  assert.match(screen(box.state), /All categories/, 'the last category leads back to all');
+  assert.match(screen(box.state), /All  ·/, 'the last category leads back to all');
   box.press('tab');
   box.press('left');
-  assert.match(screen(box.state), /All categories/);
+  assert.match(screen(box.state), /All  ·/);
   box.press('tab');
   box.type('qa');
-  assert.match(screen(box.state), /1 of 2 · 1 of 1 item/);
+  assert.match(screen(box.state), /1 of 2 +· +1 of 1 item/);
   box.press('escape');
   assert.equal(box.state.query, '');
   assert.equal(box.state.category, 'a', 'the first esc only clears the search');
@@ -296,11 +322,11 @@ test('a view without the chosen category shows all, and keeps the choice', () =>
   const nextView = (times) => { for (let i = 0; i < times; i += 1) box.press('tab', undefined, { shift: true }); };
   box.press('tab');
   nextView(2);
-  assert.match(screen(box.state), /All categories · 1 category · 1 item/);
+  assert.match(screen(box.state), /All  ·  1 item in 1 category/);
   nextView(3);
-  assert.match(screen(box.state), /Alpha +1 of 2/);
+  assert.match(screen(box.state), /Alpha +· +1 of 2/);
   nextView(4);
-  assert.match(screen(box.state), /Nothing copied into this project yet/);
+  assert.match(screen(box.state), /Nothing copied here yet/);
 });
 
 test('palette list: headings, source marks and a sign when rows are hidden', () => {
@@ -310,32 +336,32 @@ test('palette list: headings, source marks and a sign when rows are hidden', () 
   }));
   const box = pressing(createState({ categories: data.categories, items }));
   const first = screen(box.state);
-  assert.match(first, /ALPHA \(20\)/);
-  assert.match(first, /item-0 +a long explanation .*…/);
+  assert.match(first, /Alpha +20/);
+  assert.match(first, /› +item-0[\s\S]*Use it for +a long explanation/);
   assert.match(first, /↓ \d+ more/);
   assert.doesNotMatch(first, /↑ \d+ more|builtin/);
   assert.equal(visible(box.state)[20].name, 'item-1', 'items follow their category');
   box.press('pagedown');
   box.press('pagedown');
-  assert.match(screen(box.state), /\[mine\] a long/);
-  assert.match(screen(box.state), /Source: mine/);
+  assert.match(screen(box.state), /item-1 +mine/);
+  assert.match(screen(box.state), /Your own/);
   for (let i = 0; i < 5; i += 1) box.press('pagedown');
   assert.match(screen(box.state), /↑ \d+ more/);
   assert.doesNotMatch(screen(box.state), /↓ \d+ more/);
   box.type('item');
-  assert.doesNotMatch(screen(box.state), /ALPHA/, 'search results are ranked, not grouped');
+  assert.doesNotMatch(screen(box.state), /Alpha +20/, 'search results are ranked, not grouped');
   const narrow = screen({ ...box.state, query: '', category: 'a' }, { columns: 46 });
-  assert.match(narrow, /tab next category  shift\+tab view\n.*enter copy  esc back$/);
+  assert.match(narrow, /enter copy .*esc back$/);
   // Every position stays on screen, and the hidden counts add up.
   for (const rows of [10, 14, 20, 40]) {
     for (let cursor = 0; cursor < 40; cursor += 1) {
       const state = { ...box.state, query: '', cursor };
       const lines = render(state, { columns: 80, rows, colors: { accent: String, hint: String, bold: String, selected: (t) => `>${t}` } });
       assert.ok(lines.length <= rows);
-      assert.ok(lines.some((l) => l.startsWith('>')), `cursor ${cursor} hidden at ${rows} rows`);
+      assert.ok(lines.some((l) => l.startsWith('>›')), `cursor ${cursor} hidden at ${rows} rows`);
       assert.ok(lines.some((l) => /esc quit/.test(l)), `hints cut at ${rows} rows`);
       const count = (pattern) => Number(lines.map((l) => pattern.exec(l)?.[1]).find(Boolean) || 0);
-      const shown = lines.filter((l) => /^>? [○◉] item-/.test(l)).length;
+      const shown = lines.filter((l) => /^(>›| ) [ ●] item-/.test(l)).length;
       assert.equal(shown + count(/↑ (\d+) more/) + count(/↓ (\d+) more/), 40, `counts at ${rows} rows, cursor ${cursor}`);
     }
   }
@@ -385,7 +411,7 @@ test('add to: the menu offers adding or removing, and asks before emptying', () 
   const box = pressing(createState(data, new Set(), { presets: sets }));
   ctrlA(box);
   assert.deepEqual(menuEntries(box.state).map((e) => e.label), [
-    '★ Add to Favorites', '▸ Remove from both', '▸ Remove from solo', '▸ Remove from fixed', '+ New collection…', '⇄ Change category…',
+    'Add to Favorites', 'Remove from both', 'Remove from solo', 'Remove from fixed', 'New collection…', 'Change category…',
   ]);
   assert.match(screen(box.state), /Add to · debugging/);
   box.press('return');
@@ -420,8 +446,8 @@ test('add to: new collection names, categories and several items', () => {
   box.press('down');
   box.press('space', ' ');
   ctrlA(box);
-  assert.match(screen(box.state), /Add to · 2 items\n.*\ndebugging, testing/);
-  assert.equal(menuEntries(box.state)[2].label, '▸ Add to solo');
+  assert.match(screen(box.state), /Add to · 2 items\n.*\n debugging, testing/);
+  assert.equal(menuEntries(box.state)[2].label, 'Add to solo');
   assert.match(menuEntries(box.state)[2].note, /mine, has 1 of 2/);
   assert.match(menuEntries(box.state)[3].note, /saved as your copy/);
   for (let i = 0; i < 4; i += 1) box.press('down');
@@ -463,7 +489,7 @@ test('add to: after saving, the list keeps its place; nothing to add is said', (
   ctrlA(box);
   assert.match(screen(box.state), /Nothing to add/);
   for (let i = 0; i < 2; i += 1) box.press('tab', undefined, { shift: true });
-  assert.match(screen(box.state), /Collections · 1 collection\n/);
+  assert.match(screen(box.state), / 1 collection\n/);
   ctrlA(box);
   assert.equal(box.state.view, 'list');
   assert.match(screen(box.state), /Select items in Library first/);
@@ -522,12 +548,12 @@ test('copy screens: tick related items, see the result, add more or go back', ()
   const box = pressing(createState(data));
   box.press('return');
   assert.match(screen(box.state), /Copy 1 item\n[\s\S]*• debugging +new/);
-  assert.match(screen(box.state), /enter copy +← back/);
+  assert.match(screen(box.state), /enter copy +esc back/);
   box.press('space', ' ');
-  assert.match(screen(box.state), /◉ testing[\s\S]*enter copy \+1 related/);
-  box.press('a', 'a');
+  assert.match(screen(box.state), /● testing[\s\S]*enter copy \+1 related/);
+  box.press('1', '1');
   assert.deepEqual(box.state.review.checked, []);
-  box.press('a', 'a');
+  box.press('1', '1');
   box.press('return');
   assert.deepEqual(box.state.effect, { type: 'copy', names: ['debugging', 'testing'] });
 
@@ -538,7 +564,7 @@ test('copy screens: tick related items, see the result, add more or go back', ()
   );
   const done = pressing(after([{ name: 'debugging', action: 'install' }], [data.items[1]]));
   assert.match(screen(done.state), /✔ Copied 1 item\n[\s\S]*Guide +ARCHITECTURE\.md[\s\S]*✔ debugging +added[\s\S]*Add related skills too\?/);
-  assert.match(screen(done.state), /enter done +← back to list/);
+  assert.match(screen(done.state), /enter done +esc back to list/);
   assert.equal(done.state.selected.size, 0);
   assert.deepEqual(done.state.copied, ['debugging']);
   done.press('space', ' ');
@@ -590,4 +616,50 @@ test('a palette session copies, offers related skills and stays open', () => {
   const preset = session(runIn, project, [shiftTab, shiftTab, shiftTab, '\x1b[B', '\r', '\r', CTRL_C]);
   assert.ok(preset.out.includes('Nothing can be copied while edited files are in the way.'), preset.out);
   assert.ok(!exists(project, '.agent', 'skills', 'git-workflow'));
+});
+
+test('wide windows show names beside the details; narrow ones put details below', () => {
+  const box = pressing(createState(data));
+  const wide = screen(box.state, { columns: 110 });
+  assert.match(wide, /│ debugging\n› +debugging +│ Alpha/);
+  assert.match(wide, /│ Use it for\n/);
+  assert.doesNotMatch(screen(box.state, { columns: 70 }), /│/);
+  assert.match(screen(box.state, { columns: 70 }), /Use it for  x/);
+  assert.match(wide, /Search, or paste a link/);
+});
+
+test('every screen draws in every color mode, within the window', () => {
+  const sheet = { rows: [{ name: 'debugging', action: 'edited' }], related: [data.items[1]], cursor: 1, checked: [], commands: ['npm install x'], refused: false, preset: 'p' };
+  const menu = { names: ['debugging'], step: 'choose', cursor: 0, text: '' };
+  const views = [
+    { view: 'list' }, { view: 'list', tab: 3 }, { view: 'list', query: 'owner/repo' }, { view: 'review', review: sheet },
+    { view: 'result', result: sheet }, { view: 'menu', menu }, { view: 'help' }, { view: 'preview', preview: ['x'.repeat(200)] },
+    { view: 'fetch', fetch: { step: 'loading', input: 'x'.repeat(200) } },
+  ];
+  for (const mode of ['truecolor', '256', 'basic', 'off']) {
+    for (const extra of views) {
+      for (const [columns, rows] of [[40, 10], [90, 24], [160, 40]]) {
+        const state = { ...createState(data, new Set(['testing']), { presets }), ...extra };
+        const lines = render(state, { columns, rows, target: 't', colors: theme({ VOIDSPELL_COLOR: mode }, 24) });
+        assert.ok(lines.length <= rows);
+        for (const line of lines) {
+          const plain = line.replace(/\x1b\[[\d;]*m/g, '');
+          assert.ok([...plain].length < columns, `${mode} ${extra.view} ${columns}: ${plain}`);
+        }
+      }
+    }
+  }
+});
+
+test('? lists the keys, scrolls in a short window and closes', () => {
+  const box = pressing(createState(data));
+  box.press('?', '?');
+  assert.match(screen(box.state, { rows: 40 }), /Keys[\s\S]*Find[\s\S]*Act[\s\S]*Marks[\s\S]*Leave[\s\S]*esc back/);
+  assert.match(screen(box.state, { rows: 12 }), /↓ more[\s\S]*↑↓ scroll/);
+  for (let i = 0; i < 40; i += 1) box.press('down');
+  assert.match(screen(box.state, { rows: 12 }), /ctrl\+c +quit at once/);
+  box.press('escape');
+  assert.equal(box.state.view, 'list');
+  box.type('a?');
+  assert.equal(box.state.query, 'a?', 'inside a search it is typed');
 });

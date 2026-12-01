@@ -15,8 +15,10 @@ import { deleteCommand, fetchCommand, indexCommand, upstreamCommand } from './li
 import { organize } from './organize.js';
 import { loadPresets, presetCommand, presetRows } from './presets.js';
 import { search } from './query.js';
+import { openSource } from './fetching.js';
+import { fetchScreen } from './ui/fetch-screen.js';
 import { openPalette } from './ui/palette.js';
-import { theme } from './ui/theme.js';
+import { terminalTheme, theme, usesWinpty } from './ui/theme.js';
 import { builtinRoot, clean, fail, interactive, parseArgs, readText, vaultRoot } from './util.js';
 
 const say = (text = '') => process.stdout.write(`${text}\n`);
@@ -24,7 +26,7 @@ const json = (value) => {
   say(JSON.stringify(value, null, 2));
   return 0;
 };
-const colors = () => theme(process.env, process.stdout.isTTY ? process.stdout.getColorDepth() : 1);
+const colors = () => (process.stdout.isTTY ? terminalTheme(process.env, process.stdout.getColorDepth()) : theme(process.env, 1));
 const version = () => JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const marks = (item) => [item.kind === 'doc' ? 'doc' : '', item.home === 'vault' ? item.source : '', item.favorite ? '★' : '']
@@ -256,6 +258,9 @@ function doctor() {
     const missing = [...preset.skills, ...preset.docs].filter((n) => !names.has(n));
     if (missing.length) warnings.push(`preset ${preset.name} needs items you do not have: ${missing.join(', ')}`);
   }
+  if (usesWinpty()) {
+    warnings.push('This terminal shows only 16 colors (winpty), so purple depends on the editor theme. In VS Code based editors, set "terminal.integrated.windowsEnableConpty" to true and open a new terminal.');
+  }
   for (const tool of ['git', 'python', 'bash']) {
     if (spawnSync(tool, ['--version'], { encoding: 'utf8' }).status !== 0) warnings.push(`${tool} was not found on PATH`);
   }
@@ -291,8 +296,10 @@ async function openUi(flags) {
   const choice = await openPalette({
     ...reload(), target: flags.dir ? target.base : near, organize, reload,
     copy: (request, options) => copy(target, request, options),
+    fetchSource: (input) => openSource(input, flags),
   });
   // The palette's screen is gone once it closes, so say what was done.
+  if (choice.fetched.length) say(`Fetched: ${choice.fetched.join(', ')}`);
   if (choice.copied.length) {
     say(`Copied to ${target.base}: ${choice.copied.join(', ')}`);
     if (choice.guide) say(`Guide: ${choice.guide}`);
@@ -305,7 +312,9 @@ async function openUi(flags) {
 
 const TABLE = {
   list, search: searchCommand, show, add, status: statusCommand, update, remove: removeCommand, guide: guideCommand,
-  scan, doctor, setup, fetch: fetchCommand, upstream: upstreamCommand, index: indexCommand, delete: deleteCommand,
+  scan, doctor, setup,
+  // In a terminal, fetching has its own screens. --yes and --dry-run keep the plain output.
+  fetch: (args, flags) => (interactive() && !flags.yes && !flags['dry-run'] ? fetchScreen : fetchCommand)(args, flags), upstream: upstreamCommand, index: indexCommand, delete: deleteCommand,
   create: createCommand, import: importCommand, save: saveCommand, fork: forkCommand, edit: editCommand,
   tag: tagCommand, favorite: favoriteCommand, category: categoryCommand,
   preset: (args, flags) => presetCommand(args, flags, report),

@@ -12,6 +12,7 @@ import { hashTree, install, resolveTarget } from './install.js';
 import { ask, assertContained, clean, confirm, fail, frontmatter, interactive, isSafeName } from './util.js';
 
 const say = (text = '') => process.stdout.write(`${text}\n`);
+const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /** Where changes go: the user's vault, or the built-in library with --builtin. */
 export function homeFor(flags) {
@@ -29,11 +30,11 @@ export function tagList(value) {
 }
 
 function review(candidate, report) {
-  say(`\n${report.name}  (${report.files.length} files, ${Math.round(report.bytes / 1024) || 1} KB)`);
+  say(`\n${report.name}  (${count(report.files.length, 'file')}, ${Math.round(report.bytes / 1024) || 1} KB)`);
   say(`  Description: ${candidate.description}`);
   say(`  License:     ${clean(report.license || 'none found')}`);
-  say(`  Scripts:     ${report.scripts.length ? clean(report.scripts.join(', ')) : 'none'}`);
-  say(`  Web hosts:   ${report.hosts.join(', ') || 'none'}`);
+  if (report.scripts.length) say(`  Scripts:     ${clean(report.scripts.join(', '))}`);
+  if (report.hosts.length) say(`  Web hosts:   ${report.hosts.join(', ')}`);
   say(`  Files:       ${clean(report.files.slice(0, 20).join(', '))}${report.files.length > 20 ? ', …' : ''}`);
   say('  Agents follow what a skill says. Read it before accepting. No script is run during import.');
 }
@@ -127,60 +128,50 @@ export async function claimName(home, name, flags) {
   if ((own || shipped) && !flags.replace) {
     const message = own ? `"${name}" already exists.` : `"${name}" is a built-in name.`;
     if (!interactive() || flags.yes) fail(`${message} Pass --replace to use your copy instead, or --as <name> to rename.`);
-    const answer = await ask(`${message} Type "replace", a new name, or press Enter to cancel: `);
+    const answer = await ask(`${message} Type 1 to replace it, a new name, or press Enter to cancel: `);
     if (!answer) return null;
-    if (answer !== 'replace') return { rename: answer };
+    if (answer !== '1' && answer !== 'replace') return { rename: answer };
   }
   return { existing: own || null };
 }
 
-async function chooseDestination(flags) {
+function chooseDestination(flags) {
   if (flags.here && (flags.void || flags.builtin)) fail('Choose either --here or --void.');
-  if (flags.here) return 'here';
-  if (flags.void || flags.builtin || flags.yes || !interactive()) return homeFor(flags);
-  say('Where should it go?\n  1. Your VoidSpell vault (all projects can copy it)\n  2. This folder only');
-  return (await ask('Choose 1 or 2 [1]: ')) === '2' ? 'here' : 'vault';
+  return flags.here ? 'here' : homeFor(flags);
 }
 
-const download = async (source) => (source.type === 'github-file' ? stageFile(source) : stage(source));
+export const download = async (source) => (source.type === 'github-file' ? stageFile(source) : stage(source));
 
 export async function fetchCommand(args, flags) {
   let input = args.join(' ');
-  if (!input && interactive()) input = await ask('Paste a source or "npx skills add" command: ');
+  if (!input && interactive()) input = await ask('Paste a link, owner/repo or "npx skills add" command: ');
   let source = parseSource(input);
   if (flags.folder && source.type === 'github-file') source = source.folder;
-  const where = await chooseDestination(flags);
+  const where = chooseDestination(flags);
   const target = where === 'here' ? resolveTarget(flags) : null;
   say(source.type === 'local' ? `Reading ${source.location} …` : `Downloading ${source.location} …`);
-  let staged = await download(source);
+  const staged = await download(source);
   try {
     if (source.type === 'github-file') {
       say(`Downloaded SKILL.md only (${staged.via}).`);
       const mentioned = referencedFiles(staged.text);
       if (mentioned.length) {
         say(`It mentions files that were not downloaded: ${clean(mentioned.join(', '))}`);
-        if (interactive() && !flags.yes && /^y(es)?$/i.test(await ask('Download the whole folder instead? [y/N] '))) {
-          staged.cleanup();
-          source = source.folder;
-          staged = await download(source);
-        } else say('To include them, run the same command with --folder.');
+        say('To include them, run the same command with --folder.');
       }
     }
     const candidates = discover(staged.root, source.subpath);
     const wanted = [...source.skills, ...(flags.skill ? flags.skill.split(',') : [])];
-    let chosen = choose(candidates, wanted, flags.all);
+    const chosen = choose(candidates, wanted, flags.all);
     if (!chosen) {
       say(`\nThis source has ${candidates.length} skills:`);
       candidates.forEach((c, i) => say(`  ${i + 1}. ${c.name || c.folder} - ${summarize(c.description, 80)}`));
-      if (!interactive()) fail('Name one with --skill <name>, or pass --all.');
-      const answer = await ask('Numbers to fetch (for example 1,3): ');
-      chosen = answer.split(/[,\s]+/).map((n) => candidates[Number(n) - 1]).filter(Boolean);
-      if (!chosen.length) fail('Nothing chosen.');
+      fail('Name one with --skill <name>, or pass --all.');
     }
     if (flags.as && chosen.length > 1) fail('--as works with one skill at a time.');
-    let imported = 0;
+    const imported = [];
     for (const candidate of chosen) {
-      const report = inspect(candidate, flags.as);
+      const report = inspect(candidate, flags.as, staged.root);
       review(candidate, report);
       if (report.problems.length) {
         report.problems.forEach((p) => say(`  Problem: ${p}`));
@@ -191,56 +182,55 @@ export async function fetchCommand(args, flags) {
       const done = where === 'here'
         ? await importHere(target, candidate, report, source, staged, flags)
         : await importFetched(where, candidate, report, source, staged, flags);
-      if (done) imported += 1;
+      if (done) imported.push(done);
     }
-    say(flags['dry-run'] ? '\nDry run: nothing was written.' : `\nFetched ${imported} of ${chosen.length}.`);
+    if (flags['dry-run']) say('\nDry run: nothing was written.');
+    else if (!imported.length) say('\nNothing was saved.');
+    else {
+      say(`\nFetched ${imported.length} of ${chosen.length}.`);
+      if (where !== 'here') say(`Use in a project: voidspell add ${imported.join(' ')}`);
+    }
   } finally {
     staged.cleanup();
   }
   return process.exitCode || 0;
 }
 
-async function importHere(target, candidate, report, source, staged, flags) {
-  if (!(await confirm(`Add "${report.name}" to ${target.skills}?`, flags))) return false;
+/** Copies one fetched skill into a project. Returns the install result and guide. */
+export function installHere(target, candidate, report, source, staged, flags = {}) {
   const skill = { name: report.name, folder: report.name, kind: 'skill' };
   const origin = { source: source.location, commit: staged.commit };
   // Work on a copy so a local source folder is never modified.
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'voidspell-import-'));
-  let outcome;
   try {
     const copy = path.join(temporary, report.name);
     copySkill(candidate.dir, copy, report.files, report.name);
-    outcome = install(target, [{ skill, source: copy, origin }], flags);
+    const { results, guide } = install(target, [{ skill, source: copy, origin }], flags);
+    return { result: results[0], guide };
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }
-  const { results, guide } = outcome;
-  const [result] = results;
+}
+
+async function importHere(target, candidate, report, source, staged, flags) {
+  if (!(await confirm(`Add "${report.name}" to ${target.skills}?`, flags))) return null;
+  const { result, guide } = installHere(target, candidate, report, source, staged, flags);
   if (result.action === 'edited' || result.action === 'conflict') {
-    say(`Skipped ${result.name}: ${path.join(target.skills, skill.folder)} has different or edited files. Use --force to overwrite.`);
+    say(`Skipped ${result.name}: ${path.join(target.skills, report.name)} has different or edited files. Use --force to overwrite.`);
     process.exitCode = 1;
-    return false;
+    return null;
   }
   say(`Added ${result.name} to ${target.skills}`);
   if (guide?.file) say(`Guide: ${guide.file}`);
   if (guide?.note) say(guide.note);
-  return true;
+  return result.name;
 }
 
-async function importFetched(home, candidate, report, source, staged, flags) {
-  const claim = await claimName(home, report.name, flags);
-  if (!claim) return false;
-  if (claim.rename) return importFetched(home, candidate, inspect(candidate, claim.rename), source, staged, flags);
-  if (report.problems.length) fail(report.problems.join(' '));
+/** Writes a fetched skill into a library and records where it came from. */
+export function saveFetched(home, candidate, report, source, staged, existing) {
   const { name } = report;
-  const { existing } = claim;
-  if (existing && existing.kind !== 'skill') fail(`"${name}" is a doc. Use --as <name>.`);
   const folder = existing?.folder || name;
   const destination = path.join(kindDir(home, 'skill'), folder);
-  const dropped = existing ? Object.keys(hashTree(destination)).filter((file) => !report.files.includes(file)) : [];
-  if (dropped.length) say(`  Replacing removes these files from the library copy: ${clean(dropped.join(', '))}`);
-  const where = home === 'vault' ? 'your vault' : 'the built-in library';
-  if (!(await confirm(`Add "${name}" to ${where}?`, flags))) return false;
   if (!existing && fs.existsSync(destination)) fail(`${destination} exists but is not a skill. Move it first.`);
   replaceFolder(home, candidate.dir, destination, report.files, name);
   const sources = loadSources(home);
@@ -251,21 +241,41 @@ async function importFetched(home, candidate, report, source, staged, flags) {
     sourceFiles: hashTree(candidate.dir), files: hashTree(destination), fetchedAt: new Date().toISOString(),
   };
   saveSources(home, sources);
+  return { folder, destination };
+}
+
+/** The catalog entry a fetched skill starts with: its own description, nothing to answer. */
+export const fetchedEntry = (candidate, name, folder, existing) => (existing && !existing.unlisted
+  ? { ...existing, name }
+  : { name, folder, category: UNCATEGORIZED.id, useWhen: candidate.useWhen, notFor: '', related: [] });
+
+async function importFetched(home, candidate, report, source, staged, flags) {
+  const claim = await claimName(home, report.name, flags);
+  if (!claim) return null;
+  if (claim.rename) {
+    return importFetched(home, candidate, inspect(candidate, claim.rename, staged.root), source, staged, flags);
+  }
+  if (report.problems.length) fail(report.problems.join(' '));
+  const { name } = report;
+  const { existing } = claim;
+  if (existing && existing.kind !== 'skill') fail(`"${name}" is a doc. Use --as <name>.`);
+  const current = existing ? path.join(kindDir(home, 'skill'), existing.folder) : null;
+  const dropped = current ? Object.keys(hashTree(current)).filter((file) => !report.files.includes(file)) : [];
+  if (dropped.length) say(`  Replacing removes these files from the library copy: ${clean(dropped.join(', '))}`);
+  const where = home === 'vault' ? 'your library' : 'the built-in library';
+  if (!(await confirm(`Add "${name}" to ${where}?`, flags))) return null;
+  const { folder, destination } = saveFetched(home, candidate, report, source, staged, existing);
   say(`Saved to ${destination}`);
   if (flags['no-index']) {
     say(`Not indexed. Run: voidspell index ${name}`);
-    return true;
+    return name;
   }
+  // Category and tags come from options; nothing is asked.
   const categories = categoriesFor(home);
-  const entry = await describeEntry(
-    existing && !existing.unlisted
-      ? { ...existing, name }
-      : { name, folder, category: UNCATEGORIZED.id, useWhen: candidate.useWhen, notFor: '', related: [] },
-    categories, flags,
-  );
+  const entry = await describeEntry(fetchedEntry(candidate, name, folder, existing), categories, { ...flags, yes: true });
   saveEntry(home, 'skill', entry);
   say(`Indexed under "${[...categories, UNCATEGORIZED].find((c) => c.id === entry.category)?.title}".`);
-  return true;
+  return name;
 }
 
 /**
@@ -374,7 +384,7 @@ async function refresh(home, name, record, sources, action, flags) {
     const dir = path.join(staged.root, record.path || '.');
     const candidate = discover(staged.root, record.path).find((c) => path.resolve(c.dir) === path.resolve(dir));
     if (!candidate) fail('The skill is no longer at its source path.');
-    const report = inspect(candidate, name);
+    const report = inspect(candidate, name, staged.root);
     const incoming = hashTree(candidate.dir);
     const changed = [...new Set([...Object.keys(incoming), ...Object.keys(record.sourceFiles)])]
       .filter((f) => incoming[f] !== record.sourceFiles[f]).sort();

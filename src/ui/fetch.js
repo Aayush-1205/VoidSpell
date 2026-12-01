@@ -1,0 +1,370 @@
+/**
+ * The fetch screens: choose, preview, read, save. State and drawing are pure.
+ * Choices are numbers; Enter, Esc, Tab, Space and the arrows keep their usual meaning.
+ */
+import { isSafeName, UserError } from '../util.js';
+import { clamp, count, fit, header, keyLine, roles, windowed, wrap } from './screen.js';
+
+const BACK = ['escape', 'left', 'backspace'];
+
+/** The first screen, which asks for the download. */
+export const fetchStart = (input) => ({ step: 'loading', input, saved: [], effect: { type: 'open', input } });
+
+function openPage(data, extra = {}) {
+  const picked = data.picked || [];
+  return {
+    step: data.picked ? 'preview' : 'choose', data, ids: picked, ticked: picked, cursor: 0, resolved: {}, saved: [],
+    destination: data.destination, allowed: false, message: '', ...extra,
+  };
+}
+
+const selected = (page) => page.data.skills.filter((skill) => page.ids.includes(skill.id));
+const nameOf = (page, skill) => page.resolved[skill.id]?.as || skill.name;
+
+/** Goes through what still needs an answer before saving, then asks to save. */
+function resolveNext(page, destination) {
+  const used = new Set();
+  for (const skill of selected(page)) {
+    const name = nameOf(page, skill);
+    if (!isSafeName(name) || used.has(name)) return { ...page, step: 'rename', target: skill.id, pending: destination, text: '' };
+    used.add(name);
+    if (destination === 'library' && page.data.taken[name] && !page.resolved[skill.id]?.replace) {
+      return { ...page, step: 'clash', target: skill.id, pending: destination };
+    }
+  }
+  return {
+    ...page, step: 'preview', pending: destination,
+    effect: { type: 'save', destination, ids: page.ids, resolved: page.resolved },
+  };
+}
+
+function startSave(page, destination) {
+  if (destination === 'project' && !page.data.project) return { ...page, message: 'There is no project here to add to.' };
+  const broken = selected(page).find((skill) => skill.problems.length);
+  if (broken) return { ...page, message: `${broken.name} cannot be saved: ${broken.problems.join(' ')}` };
+  // Scripts can run code later, so Enter alone is not enough.
+  if (!page.allowed && selected(page).some((skill) => skill.scripts.length)) {
+    return { ...page, step: 'confirm', pending: destination };
+  }
+  return resolveNext(page, destination);
+}
+
+function readFiles(page, id) {
+  return id ? { ...page, effect: { type: 'files', id } } : page;
+}
+
+const STEPS = {
+  error(page, name) {
+    return name === 'return' || BACK.includes(name) ? { ...page, closed: true } : page;
+  },
+  choose(page, name, text) {
+    const { skills } = page.data;
+    const move = (n) => ({ ...page, cursor: clamp(page.cursor + n, skills.length - 1) });
+    if (name === 'up') return move(-1);
+    if (name === 'down') return move(1);
+    if (name === 'pageup') return move(-10);
+    if (name === 'pagedown') return move(10);
+    if (name === 'space') {
+      const { id } = skills[page.cursor];
+      return { ...page, ticked: page.ticked.includes(id) ? page.ticked.filter((x) => x !== id) : [...page.ticked, id] };
+    }
+    if (text === '1') return { ...page, ticked: page.ticked.length === skills.length ? [] : skills.map((s) => s.id) };
+    if (text === '2') return readFiles(page, skills[page.cursor].id);
+    if (name === 'return') {
+      if (!page.ticked.length) return { ...page, message: 'Tick at least one skill with space.' };
+      const ids = skills.filter((s) => page.ticked.includes(s.id)).map((s) => s.id);
+      return { ...page, step: 'preview', ids, cursor: 0, fromChoose: true, allowed: false };
+    }
+    return BACK.includes(name) ? { ...page, closed: true } : page;
+  },
+  preview(page, name, text) {
+    const { data } = page;
+    if (name === 'return') return startSave(page, page.destination);
+    if (text === '1') return startSave(page, page.destination === 'library' ? 'project' : 'library');
+    if (text === '2') return readFiles(page, page.ids[page.cursor]);
+    if (text === '3' && data.canSwitch) return { ...page, effect: { type: 'switch' } };
+    if (text === '4' && data.skills.length > 1) return { ...page, step: 'choose', cursor: 0, ticked: page.ids };
+    if (text === '4' && data.canExpand) return { ...page, effect: { type: 'expand' } };
+    if (name === 'up') return { ...page, cursor: clamp(page.cursor - 1, page.ids.length - 1) };
+    if (name === 'down') return { ...page, cursor: clamp(page.cursor + 1, page.ids.length - 1) };
+    if (!BACK.includes(name)) return page;
+    return page.fromChoose ? { ...page, step: 'choose', cursor: 0 } : { ...page, closed: true };
+  },
+  confirm(page, name, text) {
+    if (text === '1') return resolveNext({ ...page, allowed: true }, page.pending);
+    if (BACK.includes(name)) return { ...page, step: 'preview' };
+    return name === 'return' ? { ...page, message: 'Press 1 to save a skill with scripts.' } : page;
+  },
+  clash(page, name, text) {
+    const skill = page.data.skills.find((s) => s.id === page.target);
+    if (text === '1' && page.data.taken[nameOf(page, skill)] !== 'doc') {
+      const resolved = { ...page.resolved, [page.target]: { ...page.resolved[page.target], replace: true } };
+      return resolveNext({ ...page, resolved }, page.pending);
+    }
+    if (text === '2') return { ...page, step: 'rename', text: '' };
+    return BACK.includes(name) ? { ...page, step: 'preview', resolved: {} } : page;
+  },
+  rename(page, name, text, key) {
+    if (name === 'escape' || name === 'left') return { ...page, step: 'preview', resolved: {} };
+    if (name === 'backspace') return { ...page, text: page.text.slice(0, -1) };
+    if (name === 'return') {
+      const typed = page.text.replace(/-+$/, '');
+      if (!isSafeName(typed)) return { ...page, message: 'Type a name using letters, digits and hyphens.' };
+      const others = selected(page).filter((s) => s.id !== page.target).map((s) => nameOf(page, s));
+      const exists = page.pending === 'library' && page.data.taken[typed];
+      if (exists || others.includes(typed)) return { ...page, message: `"${typed}" is already used.` };
+      return resolveNext({ ...page, resolved: { ...page.resolved, [page.target]: { as: typed } } }, page.pending);
+    }
+    if (!text || text.length !== 1 || key?.ctrl || key?.meta) return page;
+    const letter = text === ' ' ? '-' : text.toLowerCase();
+    if (!/^[a-z0-9-]$/.test(letter)) return { ...page, message: 'Use letters, digits and hyphens.' };
+    return { ...page, text: `${page.text}${letter}`.replace(/^-+/, '').slice(0, 64) };
+  },
+  files(page, name) {
+    const { lines } = page.files[page.file];
+    const scroll = (n) => ({ ...page, scroll: clamp(page.scroll + n, Math.max(0, lines.length - 1)) });
+    if (name === 'up') return scroll(-1);
+    if (name === 'down') return scroll(1);
+    if (name === 'pageup') return scroll(-10);
+    if (name === 'pagedown' || name === 'space') return scroll(10);
+    if (name === 'tab') return { ...page, file: (page.file + 1) % page.files.length, scroll: 0 };
+    return BACK.includes(name) ? { ...page, step: page.returnTo, files: null } : page;
+  },
+  done(page, name, text) {
+    if (text === '1' && canAdd(page)) return { ...page, effect: { type: 'project', names: page.saved.map((s) => s.name) } };
+    if (text === '2' && canMove(page)) return { ...page, step: 'category', cursor: 0 };
+    return name === 'return' || BACK.includes(name) ? { ...page, closed: true } : page;
+  },
+  category(page, name) {
+    const { categories } = page.data;
+    if (name === 'up') return { ...page, cursor: clamp(page.cursor - 1, categories.length - 1) };
+    if (name === 'down') return { ...page, cursor: clamp(page.cursor + 1, categories.length - 1) };
+    if (name === 'return') {
+      return { ...page, effect: { type: 'category', names: page.saved.map((s) => s.name), category: categories[page.cursor].id } };
+    }
+    return BACK.includes(name) ? { ...page, step: 'done' } : page;
+  },
+};
+
+const canAdd = (page) => page.savedTo === 'library' && page.data.project && !page.added;
+const canMove = (page) => page.savedTo === 'library' && page.data.indexed;
+
+export function reduceFetch(page, key, text) {
+  const name = key?.name === 'enter' ? 'return' : key?.name;
+  const next = { ...page, message: '', effect: null };
+  return STEPS[page.step]?.(next, name, text, key) ?? next;
+}
+
+/** Carries out what a screen asked for. `open` starts a fetch session. */
+export function fetchDriver(open) {
+  let session = null;
+  const run = {
+    async open(page) {
+      session = await open(page.input);
+      return openPage(session.data());
+    },
+    async switch(page) {
+      const data = await session.switchMode();
+      return openPage(data, { fromChoose: page.fromChoose });
+    },
+    async expand(page) {
+      const data = await session.expand();
+      // Back from the full list returns to where it was opened.
+      return openPage(data, { step: 'choose', resolved: page.resolved });
+    },
+    async files(page, { id }) {
+      return { ...page, step: 'files', returnTo: page.step, files: session.files(id), file: 0, scroll: 0 };
+    },
+    async save(page, effect) {
+      const saved = await session.save(effect);
+      return { ...page, step: 'done', saved, savedTo: effect.destination, added: false };
+    },
+    async project(page, { names }) {
+      const rows = session.addToProject(names);
+      const kept = rows.filter((r) => r.action === 'edited' || r.action === 'conflict').map((r) => r.name);
+      const message = kept.length ? `Kept your files for ${kept.join(', ')}.` : 'Added to this project.';
+      return { ...page, added: !kept.length, message };
+    },
+    async category(page, { names, category }) {
+      const title = session.setCategory(names, category);
+      return { ...page, step: 'done', message: `Moved to ${title}.` };
+    },
+  };
+  return {
+    async perform(page) {
+      const { effect } = page;
+      const calm = { ...page, effect: null, message: '' };
+      try {
+        return await run[effect.type](calm, effect);
+      } catch (error) {
+        if (!(error instanceof UserError) && !error.code) throw error;
+        // Without anything downloaded there is no screen to go back to.
+        return effect.type === 'open' ? { ...calm, step: 'error', message: error.message } : { ...calm, message: error.message };
+      }
+    },
+    close() {
+      session?.close();
+      session = null;
+    },
+  };
+}
+
+const PLACE = { library: 'my library', project: 'this project' };
+const OUTCOME = {
+  saved: 'saved to your library', install: 'added to this project', update: 'updated in this project',
+  current: 'already up to date', adopt: 'recorded', edited: 'kept: you edited it', conflict: 'kept: other files there',
+};
+
+function title(page) {
+  if (page.step === 'done') {
+    const kept = page.saved.every((s) => s.status === 'edited' || s.status === 'conflict');
+    return kept ? 'Nothing was saved' : `✔ Saved ${count(page.saved.length, 'skill')}`;
+  }
+  return {
+    loading: 'Fetch', error: 'Could not fetch', choose: 'Choose skills', confirm: 'This has scripts',
+    clash: 'Name already used', rename: 'New name', category: 'Move to category',
+  }[page.step] || 'Fetch';
+}
+
+/** The lines and key hints of one step. `room` is the height left for lines. */
+function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: marked }) {
+  const { data, step, cursor } = page;
+  // Labels are quiet and values plain; a value that asks for care is colored.
+  const field = (label, value, limit = 2, paint = (text) => text) => wrap(value, Math.max(10, width - 13), limit)
+    .map((line, i) => ` ${hint((i ? '' : label).padEnd(10))}  ${paint(line)}`);
+  const list = (rows, at) => windowed(
+    rows.map((row, index) => ({
+      item: true, current: index === at,
+      text: index === at ? marked(fit(`›${row.slice(1)}`, width).padEnd(width)) : fit(row, width),
+    })), Math.max(1, room), width, hint,
+  );
+  const nameWidth = Math.max(4, Math.min(28, width - 8));
+
+  if (step === 'loading') return { lines: [hint(fit(`Downloading ${page.input} …`, width))], keys: [['ctrl+c quit', 0]] };
+  if (step === 'error') {
+    const lines = String(page.message).split('\n').flatMap((line) => wrap(line, width, 4));
+    return { lines, keys: [['enter close', 0]] };
+  }
+  if (step === 'choose') {
+    const mentioned = new Set(data.skills.filter((s) => page.ticked.includes(s.id)).flatMap((s) => s.mentions));
+    const rows = data.skills.map((skill) => {
+      const mark = page.ticked.includes(skill.id) ? '●' : '○';
+      const tag = mentioned.has(skill.name) && !page.ticked.includes(skill.id) ? '[mentioned] ' : '';
+      return ` ${mark} ${fit(skill.name, nameWidth).padEnd(nameWidth)}  ${tag}${width >= 60 ? skill.description : ''}`;
+    });
+    return {
+      lines: list(rows, cursor),
+      keys: [['space tick', 0], ['1 all', 2], ['2 read files', 1]],
+      more: [[`enter continue${page.ticked.length ? ` (${page.ticked.length})` : ''}`, 0], ['esc cancel', 0]],
+    };
+  }
+  if (step === 'preview') {
+    const picks = selected(page);
+    const current = picks[cursor] || picks[0];
+    const lines = [];
+    if (picks.length > 1) {
+      lines.push(...windowed(picks.map((skill, index) => {
+        const row = fit(` • ${fit(nameOf(page, skill), nameWidth).padEnd(nameWidth)}  ${skill.scripts.length ? '[has scripts] ' : ''}${skill.description}`, width);
+        return { item: true, current: index === cursor, text: index === cursor ? marked(row.padEnd(width)) : row };
+      }), Math.max(1, Math.min(picks.length, room - 9)), width, hint), '');
+    }
+    const from = fit(data.label, Math.max(0, width - 34));
+    lines.push(`${accent(bold(fit(` ${nameOf(page, current)}`, 32).padEnd(32)))}  ${hint(from)}`);
+    lines.push(...wrap(current.description, width - 2, picks.length > 1 ? 1 : 3).map((line) => ` ${line}`), '');
+    lines.push(...field('Includes', current.includes));
+    lines.push(...field('License', current.license || 'none found'));
+    if (current.scripts.length) lines.push(...field('Scripts', `${current.scripts.join(', ')} (these can run code)`, 2, warn));
+    if (current.hosts.length) lines.push(...field('Web hosts', current.hosts.join(', '), 1));
+    if (current.missing.length) lines.push(...field('Missing', current.missing.join(', '), 2, warn));
+    if (data.taken[nameOf(page, current)] && page.destination === 'library') {
+      lines.push(...field('Note', 'This name is already used; you will be asked what to do.', 2, warn));
+    }
+    const unpicked = current.mentions.filter((name) => !picks.some((s) => s.name === name));
+    if (unpicked.length && (data.skills.length > 1 || data.canExpand)) {
+      lines.push(...field('Mentions', `${unpicked.join(', ')} (4 to choose more)`, 1));
+    }
+    if (data.note) lines.push(...wrap(data.note, width, 2).map((line) => hint(line)));
+    lines.push(hint(fit(' Read it before using: agents follow what a skill says.', width)));
+    const other = page.destination === 'library' ? 'project' : 'library';
+    const more = data.skills.length > 1 ? '4 choose skills'
+      : data.canExpand ? `4 more skills${data.others ? ` (${data.others})` : ''}` : null;
+    return {
+      lines,
+      keys: [
+        ['2 read files', 0], data.canSwitch && [data.fileOnly ? '3 whole folder' : '3 SKILL.md only', 1],
+        more && [more, 2],
+      ],
+      more: [
+        [`enter save to ${PLACE[page.destination]}`, 0], data.project && [`1 ${PLACE[other]} instead`, 1],
+        [page.fromChoose ? 'esc back' : 'esc cancel', 0],
+      ],
+    };
+  }
+  if (step === 'confirm') {
+    const lines = selected(page).filter((s) => s.scripts.length)
+      .flatMap((s) => field(fit(s.name, 10), s.scripts.join(', '), 3));
+    return {
+      lines: [...lines, '', ...wrap('Scripts can run code when an agent uses the skill. Nothing runs while saving.', width, 3)],
+      keys: [['1 save anyway', 0], ['esc back', 0]],
+    };
+  }
+  if (step === 'clash') {
+    const skill = data.skills.find((s) => s.id === page.target);
+    const name = nameOf(page, skill);
+    const kind = data.taken[name];
+    const text = kind === 'builtin' ? `"${name}" is the name of a built-in item.`
+      : kind === 'doc' ? `"${name}" is one of your docs.` : `"${name}" is already in your library.`;
+    const choices = kind === 'doc' ? [] : [` 1  ${kind === 'builtin' ? 'Use this one instead of the built-in' : 'Replace it'}`];
+    return { lines: [...wrap(text, width, 2), '', ...choices, ' 2  Save under another name'], keys: [['esc back', 0]] };
+  }
+  if (step === 'rename') {
+    const skill = data.skills.find((s) => s.id === page.target);
+    return {
+      lines: [fit(`Save "${skill.name}" as:`, width), `› ${fit(`${page.text}▏`, width - 2)}`],
+      keys: [['enter save', 0], ['esc back', 0]],
+    };
+  }
+  if (step === 'files') {
+    const file = page.files[page.file];
+    const shown = file.lines.slice(page.scroll, page.scroll + Math.max(1, room - 1));
+    const last = Math.min(file.lines.length, page.scroll + Math.max(1, room - 1));
+    return {
+      lines: [accent(fit(`${file.name}  (file ${page.file + 1} of ${page.files.length})`, width)), ...shown.map((line) => fit(line, width))],
+      keys: [['↑↓ scroll', 1], page.files.length > 1 && ['tab next file', 0], ['esc back', 0], [`line ${last} of ${file.lines.length}`, 2]],
+    };
+  }
+  if (step === 'category') {
+    return { lines: list(data.categories.map((c) => ` ${c.title}`), cursor), keys: [['↑↓ choose', 1], ['enter move', 0], ['esc back', 0]] };
+  }
+  const rows = page.saved.map((s) => {
+    const kept = s.status === 'edited' || s.status === 'conflict';
+    const row = fit(` ${kept ? '!' : '✔'} ${fit(s.name, nameWidth).padEnd(nameWidth)}  ${OUTCOME[s.status]}`, width);
+    return (kept ? warn : ok)(row);
+  });
+  const hintRows = page.savedTo === 'library' && !page.added && !data.builtin
+    ? ['', hint(fit(` Later, in any project: voidspell add ${page.saved.map((s) => s.name).join(' ')}`, width))] : [];
+  return {
+    lines: [...rows.slice(0, Math.max(1, room - hintRows.length)), ...hintRows],
+    keys: [canAdd(page) && ['1 add to this project', 0], canMove(page) && ['2 change category', 1]],
+    more: [['enter done', 0]],
+  };
+}
+
+export function renderFetch(page, { columns = 80, rows = 24 } = {}, given) {
+  const width = Math.max(20, columns - 2);
+  const colors = roles(given);
+  const { rule, warn, ok } = colors;
+  const line = rule('─'.repeat(width));
+  const head = [header(title(page), width, colors), line];
+  // Room is what the two header lines and a three line footer leave.
+  const { lines, keys, more } = body(page, { width, room: Math.max(1, rows - 5) }, colors);
+  // The main actions come first, the rest below them.
+  const footer = [line, ...[more, keys].filter((parts) => parts?.some(Boolean)).map((parts) => keyLine(parts, width, colors))];
+  if (page.message && page.step !== 'error') {
+    const good = /^(Added|Moved)/.test(page.message);
+    footer.splice(1, 0, ` ${(good ? ok : warn)(fit(page.message, width - 1))}`);
+  }
+  const room = Math.max(0, rows - footer.length);
+  // The footer stays on screen, whatever the height.
+  return [...[...head, ...lines].slice(0, room), ...footer].slice(0, rows);
+}

@@ -34,8 +34,8 @@ export const COMMANDS = [
     ['voidspell preset delete <name>', 'Delete your preset'],
   ] },
   { group: 'Fetch new skills', rows: [
-    ['voidspell fetch <source>', 'Add to your vault (--void, the default)'],
-    ['voidspell fetch <source> --here', 'Add to this project only'],
+    ['voidspell fetch <source>', 'Look at a skill, then save it to your library'],
+    ['voidspell fetch <source> --here', 'Save to this project only'],
     ['voidspell fetch "npx skills add owner/repo@skill"', 'Paste an install command'],
     ['voidspell upstream check', 'Look for newer versions of fetched skills'],
     ['voidspell upstream update [skill...]', 'Update fetched skills'],
@@ -58,8 +58,9 @@ const OPTIONS = [
 ];
 
 const FETCH_OPTIONS = [
-  ['--void | --here', 'Save to your vault, or to this folder'],
-  ['--folder', 'For a SKILL.md link: download its whole folder'],
+  ['--void | --here', 'Save to your library (default), or to this folder'],
+  ['--yes', 'No screens: save without asking'],
+  ['--folder', 'For a SKILL.md link: always take its whole folder'],
   ['--skill <name> | --all', 'Pick from a source that has several skills'],
   ['--as <name>', 'Save under another name (also import and save)'],
   ['--replace', 'Overwrite an item with the same name'],

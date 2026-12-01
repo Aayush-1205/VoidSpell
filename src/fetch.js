@@ -189,8 +189,14 @@ export function discover(root, subpath = '') {
   return found.sort((a, b) => a.relative.localeCompare(b.relative));
 }
 
-/** Checks one candidate and collects what a person should read before accepting it. */
-export function inspect(candidate, as) {
+// LICENSE, LICENCE.md, COPYING, LICENSE-some-project and the like, but not license-check.py.
+const LICENSE = /(^|\/)(licen[cs]e|copying)([-_][\w-]+)?(\.(md|txt|rst))?$/i;
+
+/**
+ * Checks one candidate and collects what a person should read before accepting it.
+ * `root` is the whole downloaded source, whose license covers skills without their own.
+ */
+export function inspect(candidate, as, root) {
   const name = (as || candidate.name).toLowerCase();
   const problems = [];
   if (!candidate.name) problems.push('SKILL.md has no "name".');
@@ -211,8 +217,12 @@ export function inspect(candidate, as) {
   }
   if (files.length > MAX_FILES || bytes > MAX_BYTES) problems.push(`Too large: ${files.length} files, ${Math.round(bytes / 1024)} KB.`);
   const scripts = files.filter((f) => /\.(py|sh|bash|ps1|js|mjs|cjs|ts|rb|exe|bat|cmd)$/i.test(f) || /(^|\/)scripts\//.test(f));
-  const license = files.find((f) => /(^|\/)(license|copying)(\.\w+)?$/i.test(f))
-    || frontmatter(readText(path.join(candidate.dir, 'SKILL.md'))).license || null;
+  const repository = root && path.resolve(root) !== path.resolve(candidate.dir)
+    && fs.readdirSync(root).find((f) => LICENSE.test(f) && fs.statSync(path.join(root, f)).isFile());
+  const own = files.find((f) => LICENSE.test(f)) || frontmatter(readText(path.join(candidate.dir, 'SKILL.md'))).license;
+  // "LICENSE-some-project" covers borrowed material, so the source's own license is named too.
+  const partial = own && /(licen[cs]e|copying)[-_]/i.test(own);
+  const license = [own, (!own || partial) && repository && `${repository} (for the whole source)`].filter(Boolean).join(', ') || null;
   return { name, files, bytes, scripts, hosts: [...hosts].sort(), license, problems };
 }
 
