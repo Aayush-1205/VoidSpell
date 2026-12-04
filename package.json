@@ -1,6 +1,6 @@
 {
   "name": "voidspell",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Cast the right skill into any project: an agent skills manager to browse, fetch and install SKILL.md skills for AI coding agents from your terminal.",
   "keywords": [
     "agent-skills",

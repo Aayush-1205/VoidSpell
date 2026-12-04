@@ -8,6 +8,7 @@ import {
 } from './catalog.js';
 import { choose, discover, git, inspect, parseSource, stage, stageFile } from './fetch.js';
 import { referencedFiles } from './github.js';
+import { suggestCategory } from './suggest.js';
 import { hashTree, install, resolveTarget } from './install.js';
 import { ask, assertContained, clean, confirm, fail, frontmatter, interactive, isSafeName } from './util.js';
 
@@ -245,9 +246,12 @@ export function saveFetched(home, candidate, report, source, staged, existing) {
 }
 
 /** The catalog entry a fetched skill starts with: its own description, nothing to answer. */
-export const fetchedEntry = (candidate, name, folder, existing) => (existing && !existing.unlisted
-  ? { ...existing, name }
-  : { name, folder, category: UNCATEGORIZED.id, useWhen: candidate.useWhen, notFor: '', related: [] });
+export function fetchedEntry(candidate, name, folder, existing, categories = []) {
+  if (existing && !existing.unlisted) return { ...existing, name };
+  const entry = { name, folder, category: UNCATEGORIZED.id, useWhen: candidate.useWhen, notFor: '', related: [] };
+  const suggestion = suggestCategory({ ...entry, description: candidate.description }, categories);
+  return suggestion?.confident ? { ...entry, category: suggestion.category.id, suggested: true } : entry;
+}
 
 async function importFetched(home, candidate, report, source, staged, flags) {
   const claim = await claimName(home, report.name, flags);
@@ -272,7 +276,7 @@ async function importFetched(home, candidate, report, source, staged, flags) {
   }
   // Category and tags come from options; nothing is asked.
   const categories = categoriesFor(home);
-  const entry = await describeEntry(fetchedEntry(candidate, name, folder, existing), categories, { ...flags, yes: true });
+  const entry = await describeEntry(fetchedEntry(candidate, name, folder, existing, categories), categories, { ...flags, yes: true });
   saveEntry(home, 'skill', entry);
   say(`Indexed under "${[...categories, UNCATEGORIZED].find((c) => c.id === entry.category)?.title}".`);
   return name;

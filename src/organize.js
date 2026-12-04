@@ -1,5 +1,5 @@
 /** The changes the palette's "Add to" menu asks for. Each returns the line to show. */
-import { findCategory, library, requireItem } from './catalog.js';
+import { addCategory, findCategory, library, requireItem } from './catalog.js';
 import { updateItem } from './library.js';
 import { addToPreset, createPreset, deletePreset, dropFromPreset } from './presets.js';
 import { fail } from './util.js';
@@ -18,6 +18,11 @@ const ACTIONS = {
     const found = findCategory(library().categories, category);
     change(names, { category: found.id });
     return `Moved ${what} to ${found.title}.`;
+  },
+  newCategory({ title }, names, what) {
+    const id = addCategory('vault', title);
+    change(names, { category: id });
+    return `Created category ${title} and moved ${what} into it.`;
   },
   collect({ collection }, names, what) {
     const { copied } = addToPreset(collection, names);

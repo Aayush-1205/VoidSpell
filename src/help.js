@@ -1,77 +1,115 @@
 /** One list of commands, shared by `voidspell help`, the copied guide and the README. */
+
+// Each row: [usage, short text, longer purpose, example]. The guide and README use the first two.
 export const COMMANDS = [
-  { group: 'Use skills in a project', rows: [
-    ['voidspell', 'Open the command palette'],
-    ['voidspell list [--category <c>]', 'List skills and docs'],
-    ['voidspell search <words and filters>', 'Filters: tag: category: source: type: is: needs:'],
-    ['voidspell show <name>', 'Details and related items'],
-    ['voidspell add <name...>', 'Copy here (also --category <c> or --all)'],
-    ['voidspell status', 'Copies here: current, outdated or edited'],
-    ['voidspell update [name...]', 'Bring copies up to date'],
-    ['voidspell remove <name...>', 'Remove copies'],
-    ['voidspell guide', 'Rewrite the guide file'],
+  { group: 'Find and use skills', rows: [
+    ['voidspell', 'Open the command palette',
+      'Browse, search and organize everything on screen with menus. Press ? inside it for every key and what it does.',
+      'voidspell'],
+    ['voidspell search [words] [filters]', 'Find skills and docs',
+      'Words must all match. With no words it lists everything by category. Filters: tag: category: group: collection: source: type: is: needs:',
+      'voidspell search table tag:react is:favorite'],
+    ['voidspell show <name>', 'Read about one item',
+      'Shows when to use it, what it is not for, its files, the tools it needs and related items.',
+      'voidspell show git-workflow'],
+    ['voidspell add <name...> [--category <c>] [--all]', 'Copy into this project',
+      'Copies skills into .agent/ and rewrites the guide agents read. Local edits are never overwritten.',
+      'voidspell add review-code git-workflow'],
+    ['voidspell update [name...] [--check]', 'Bring project copies up to date',
+      'Re-copies skills whose library version changed. With --check it only reports current, outdated or edited copies and changes nothing.',
+      'voidspell update --check'],
+    ['voidspell remove <name...>', 'Remove copies from this project',
+      'Deletes the copied files and updates the guide. Files you added yourself are kept.',
+      'voidspell remove gsap-core'],
   ] },
   { group: 'Your own skills and docs', rows: [
-    ['voidspell create <name> [--doc]', 'New skill or doc from a template'],
-    ['voidspell import <folder or .md> [--doc]', 'Add one you already have'],
-    ['voidspell save <name>', 'Save a project copy back to your vault'],
-    ['voidspell fork <name>', 'Make your own copy of a built-in item'],
-    ['voidspell edit <name>', 'Open in your editor'],
-    ['voidspell tag <name> +ui -old', 'Add or remove tags'],
-    ['voidspell favorite <name> [--off]', 'Show first in lists'],
-    ['voidspell category list|add|rename|remove', 'Manage categories'],
-    ['voidspell index [name]', 'Edit an entry or rebuild the index'],
-    ['voidspell delete <name>', 'Delete from your vault'],
+    ['voidspell create <name> [--doc] [--from <path>] [--from-project]', 'Make or import one',
+      'Starts a skill (or a doc) from a template. --from imports a folder or .md file you already have. --from-project saves a copy from this project back to your vault.',
+      'voidspell create my-table-rules --category frontend'],
+    ['voidspell fork <name>', 'Copy a built-in item to edit',
+      'Built-in items cannot be changed. A fork is your own copy that you can edit freely.',
+      'voidspell fork design-taste-frontend'],
+    ['voidspell edit <name>', 'Open in your editor', 'Opens the item in your editor ($VISUAL or $EDITOR).', 'voidspell edit my-table-rules'],
+    ['voidspell label <name> [+tag -tag] [--category <c>] [--favorite|--off] [--suggest]', 'Set category, tags, favorite',
+      'One place to organize an item. --suggest only shows the best category from its text. Built-in items keep these choices in your vault.',
+      'voidspell label my-table-rules +react --category frontend --favorite'],
+    ['voidspell category list|add|rename|remove', 'Manage categories',
+      'Categories group the library. Your own categories live in your vault; built-in ones cannot be changed.',
+      'voidspell category add Data pipelines'],
+    ['voidspell delete <name>', 'Delete from your vault', 'Deletes one of your own items. Built-in items cannot be deleted.', 'voidspell delete old-notes'],
   ] },
-  { group: 'Presets (collections)', rows: [
-    ['voidspell preset list', 'Ready-made sets'],
-    ['voidspell preset show <name>', 'What a preset contains'],
-    ['voidspell preset apply <name> [--setup]', 'Copy a set; --setup also installs packages'],
-    ['voidspell preset create <name> --items a,b', 'Make a set (also --npm, --shadcn, --title)'],
-    ['voidspell preset save <name>', 'Make a set from this project'],
-    ['voidspell preset add <name> <item...>', 'Add items to a set'],
-    ['voidspell preset drop <name> <item...>', 'Take items out of a set'],
-    ['voidspell preset delete <name>', 'Delete your preset'],
+  { group: 'Collections', rows: [
+    ['voidspell collection list|show <name>', 'See your sets of skills',
+      'A collection is a named set you can add to a project in one step, such as everything for a Node API.',
+      'voidspell collection show node-api'],
+    ['voidspell collection new <name> --items a,b [--from-project]', 'Make a collection',
+      'Starts a set from a list of items, or from what this project already uses. Also --npm and --shadcn for setup steps, --title for a display name.',
+      'voidspell collection new my-stack --items api-design,database-design'],
+    ['voidspell collection add|drop <name> <item...>', 'Change what is in a collection',
+      'Adds items to a collection or takes them out. Editing a built-in collection saves a copy in your vault.',
+      'voidspell collection add my-stack review-code'],
+    ['voidspell collection apply <name> [--setup]', 'Add a whole collection to this project',
+      'Copies every item in the set. With --setup it also installs the npm packages and shadcn components the set lists, after you confirm.',
+      'voidspell collection apply gsap-animation'],
+    ['voidspell collection delete <name>', 'Delete your collection', 'Removes a collection you made. The items in it stay.', 'voidspell collection delete my-stack'],
   ] },
-  { group: 'Fetch new skills', rows: [
-    ['voidspell fetch <source>', 'Look at a skill, then save it to your library'],
-    ['voidspell fetch <source> --here', 'Save to this project only'],
-    ['voidspell fetch "npx skills add owner/repo@skill"', 'Paste an install command'],
-    ['voidspell upstream check', 'Look for newer versions of fetched skills'],
-    ['voidspell upstream update [skill...]', 'Update fetched skills'],
+  { group: 'Get new skills', rows: [
+    ['voidspell fetch <source> [--here]', 'Download, review and save a skill',
+      'Takes a GitHub link, owner/repo, a git address, a local folder or a pasted "npx skills add" command. You review it, then choose its category and collection. --here saves to this project only.',
+      'voidspell fetch owner/repo@skill-name'],
+    ['voidspell fetch --check | --update [skill...]', 'Check fetched skills for updates',
+      '--check looks for newer versions of skills you fetched. --update brings them (or the named ones) up to date.',
+      'voidspell fetch --check'],
   ] },
-  { group: 'Check', rows: [
-    ['voidspell scan', 'Find items missing from the index'],
-    ['voidspell doctor', 'Check libraries and required tools'],
-    ['voidspell setup', 'Add name aliases on case-sensitive systems'],
-    ['voidspell help', 'Show this list'],
+  { group: 'Health and setup', rows: [
+    ['voidspell doctor [--fix]', 'Check the libraries and tools',
+      'Checks categories, "use when" text, tags, links, the index and the tools skills need. --fix rebuilds the index and lists items missing from it.',
+      'voidspell doctor --fix'],
+    ['voidspell setup', 'Make VoidSpell work in any letter case',
+      'On macOS and Linux this lets you type VoidSpell or VOIDSPELL as well as voidspell. Windows already ignores letter case, so nothing is needed there.', 'voidspell setup'],
+    ['voidspell help', 'Show this list', 'Same as voidspell -h. Older command names (list, status, tag, preset, ...) still work.', 'voidspell help'],
   ] },
 ];
 
 const OPTIONS = [
   ['--dir <path>', 'Skills folder to use (default .agent/skills)'],
-  ['--dry-run', 'Show what would change'],
-  ['--yes', 'Confirm without asking (does not overwrite edits)'],
+  ['--dry-run', 'Show what would change, change nothing'],
+  ['--yes', 'Confirm without asking (never overwrites edits)'],
   ['--force', 'Overwrite or remove locally edited files'],
-  ['--json', 'Machine-readable output for list, search, show, status and presets'],
-  ['--builtin', 'Maintainers: change the built-in library instead of the vault'],
+  ['--json', 'Machine-readable output for search, show, update --check and collections'],
+  ['--builtin', 'Maintainers: change the built-in library instead of your vault'],
 ];
 
 const FETCH_OPTIONS = [
-  ['--void | --here', 'Save to your library (default), or to this folder'],
+  ['--void | --here', 'Save to your library (default), or to this project only'],
   ['--yes', 'No screens: save without asking'],
-  ['--folder', 'For a SKILL.md link: always take its whole folder'],
+  ['--folder', 'For a SKILL.md link: take its whole folder'],
   ['--skill <name> | --all', 'Pick from a source that has several skills'],
-  ['--as <name>', 'Save under another name (also import and save)'],
+  ['--as <name>', 'Save under another name (also create --from)'],
   ['--replace', 'Overwrite an item with the same name'],
   ['--category <c>', 'Category (also --tags, --use-when, --not-for, --related)'],
   ['--no-index', 'Do not add to the index'],
 ];
 
+const WIDTH = 78;
+const wrap = (text, indent) => {
+  const lines = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    if (line && indent.length + line.length + word.length + 1 > WIDTH) { lines.push(line); line = word; } else line = line ? `${line} ${word}` : word;
+  }
+  return [...lines, line].map((l) => `${indent}${l}`).join('\n');
+};
+
 export function helpText() {
-  const table = (rows) => rows.map(([command, text]) => `  ${command.padEnd(52)}${text}`).join('\n');
-  const groups = COMMANDS.map((g) => `${g.group}\n${table(g.rows)}`).join('\n\n');
-  return `VoidSpell - agent skills from your terminal\n\n${groups}\n\nOptions\n${table(OPTIONS)}\n\nFetch options\n${table(FETCH_OPTIONS)}\n`;
+  const table = (rows) => rows.map(([flag, text]) => `  ${flag.padEnd(26)}${text}`).join('\n');
+  const groups = COMMANDS.map((g) => {
+    const rows = g.rows.map(([usage, short, detail, example]) => [
+      `  ${usage}`, `      ${short}.`, wrap(detail, '      '), `      Example: ${example}`,
+    ].join('\n')).join('\n\n');
+    return `${g.group.toUpperCase()}\n${rows}`;
+  }).join('\n\n');
+  return `VoidSpell - agent skills from your terminal\n\n${groups}\n\nOPTIONS\n${table(OPTIONS)}\n\nFETCH OPTIONS\n${table(FETCH_OPTIONS)}\n`;
 }
 
 export function helpMarkdown(heading = '###') {

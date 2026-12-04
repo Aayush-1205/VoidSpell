@@ -1,7 +1,7 @@
 /** One fetch from the fetch screen: download, look, then save what was chosen. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { findCategory, itemsIn, library, requireItem } from './catalog.js';
+import { addCategory, findCategory, itemsIn, library, requireItem } from './catalog.js';
 import { copy } from './copy.js';
 import { choose, discover, inspect, parseSource } from './fetch.js';
 import { referencedFiles } from './github.js';
@@ -9,6 +9,8 @@ import { resolveTarget } from './install.js';
 import {
   categoriesFor, describeEntry, download, fetchedEntry, homeFor, installHere, saveEntry, saveFetched, updateItem,
 } from './library.js';
+import { addToPreset, createPreset, loadPresets } from './presets.js';
+import { suggestCategory } from './suggest.js';
 import { fail, isSafeName, listFiles, readText } from './util.js';
 
 const READ_LIMIT = 200 * 1024;
@@ -134,6 +136,11 @@ export async function openSource(input, flags = {}) {
       others: source.type === 'github-file' ? 0 : all.length - candidates.length,
       taken: taken(), indexed: !flags['no-index'],
       categories: library().categories.map(({ id, title }) => ({ id, title })),
+      collections: loadPresets().presets.map(({ name, home: place }) => ({ name, home: place })),
+      suggested: Object.fromEntries(candidates.map((candidate, index) => {
+        const found = suggestCategory({ name: skills[index].name, useWhen: candidate.useWhen, description: candidate.description }, library().categories);
+        return [skills[index].id, found?.confident ? found.category.id : null];
+      })),
     };
   }
 
@@ -169,7 +176,7 @@ export async function openSource(input, flags = {}) {
       });
     },
     /** Saves the chosen skills. Everything is checked first, so a choice is never half saved. */
-    async save({ destination, ids, resolved = {} }) {
+    async save({ destination, ids, resolved = {}, plan: wanted = null }) {
       const plan = ids.map((id) => {
         const candidate = find(id);
         const answer = resolved[id] || {};
@@ -183,6 +190,10 @@ export async function openSource(input, flags = {}) {
         return { candidate, report, existing };
       });
       if (new Set(plan.map((p) => p.report.name)).size !== plan.length) fail('Two of these skills have the same name.');
+      const indexed = destination === 'library' && !flags['no-index'];
+      // A category is made before anything is saved, so a skill never points at a missing one.
+      const categoryId = indexed && wanted?.category
+        ? (wanted.category.create ? addCategory(home(), wanted.category.create) : wanted.category.id) : null;
       const saved = [];
       for (const { candidate, report, existing } of plan) {
         const { name } = report;
@@ -195,11 +206,17 @@ export async function openSource(input, flags = {}) {
         const { folder } = saveFetched(home(), candidate, report, source, staged, existing);
         if (!flags['no-index']) {
           const categories = categoriesFor(home());
-          saveEntry(home(), 'skill', await describeEntry(
-            fetchedEntry(candidate, name, folder, existing), categories, { ...flags, yes: true },
-          ));
+          const entry = await describeEntry(
+            fetchedEntry(candidate, name, folder, existing, categories), categories, { ...flags, yes: true },
+          );
+          saveEntry(home(), 'skill', categoryId ? { ...entry, category: categoryId } : entry);
         }
         saved.push({ name, status: 'saved' });
+      }
+      if (indexed && wanted?.collection && saved.length) {
+        const names = saved.map((s) => s.name);
+        if (wanted.collection.create) createPreset(wanted.collection.create, names);
+        else addToPreset(wanted.collection.name, names);
       }
       return saved;
     },

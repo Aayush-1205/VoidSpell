@@ -5,21 +5,22 @@ import {
   architectureIsCurrent, fileStats, findCategory, itemsIn, library, loadCatalog, readMeta, requireItem, requirements,
 } from './catalog.js';
 import { copy } from './copy.js';
+import { auditLibrary } from './audit.js';
 import { writeGuide } from './guide.js';
 import { helpText } from './help.js';
 import { fromLibrary, install, loadLock, remove, resolveTarget, status } from './install.js';
 import {
-  categoryCommand, createCommand, editCommand, favoriteCommand, forkCommand, importCommand, saveCommand, tagCommand,
+  categorizeCommand, categoryCommand, createCommand, editCommand, favoriteCommand, forkCommand, importCommand, saveCommand, tagCommand,
 } from './items.js';
 import { deleteCommand, fetchCommand, indexCommand, upstreamCommand } from './library.js';
 import { organize } from './organize.js';
-import { loadPresets, presetCommand, presetRows } from './presets.js';
+import { collectionSets, loadPresets, presetCommand, presetRows } from './presets.js';
 import { search } from './query.js';
 import { openSource } from './fetching.js';
 import { fetchScreen } from './ui/fetch-screen.js';
 import { openPalette } from './ui/palette.js';
 import { terminalTheme, theme, usesWinpty } from './ui/theme.js';
-import { builtinRoot, clean, fail, interactive, parseArgs, readText, vaultRoot } from './util.js';
+import { builtinRoot, clean, fail, interactive, parseArgs, readText, UserError, vaultRoot } from './util.js';
 
 const say = (text = '') => process.stdout.write(`${text}\n`);
 const json = (value) => {
@@ -51,18 +52,24 @@ function projectContext(flags, items) {
     return {
       installed: new Set(rows.map((r) => r.name)),
       outdated: new Set(rows.filter((r) => r.state === 'outdated').map((r) => r.name)),
+      collections: collectionSets(),
     };
   } catch (error) {
     // Run from inside a library folder, there is no project to look at.
     if (!/inside a VoidSpell library/.test(error.message)) throw error;
-    return { installed: new Set(), outdated: new Set() };
+    return { installed: new Set(), outdated: new Set(), collections: collectionSets() };
   }
 }
 
 function list(args, flags) {
   const { categories, items } = library();
   const only = flags.category ? findCategory(categories, flags.category) : null;
-  const rows = only ? items.filter((i) => i.category === only.id) : items;
+  const group = flags.group ? String(flags.group).toLowerCase() : null;
+  if (group && !categories.some((c) => (c.group || '').toLowerCase() === group)) {
+    fail(`No group "${flags.group}". Groups: ${[...new Set(categories.map((c) => c.group).filter(Boolean))].join(', ')}`);
+  }
+  const inGroup = (item) => !group || (categories.find((c) => c.id === item.category)?.group || '').toLowerCase() === group;
+  const rows = items.filter((i) => (!only || i.category === only.id) && inGroup(i));
   if (flags.json) return json(rows);
   if (!rows.length) {
     say('Nothing here yet. Add your own with "voidspell create <name>" or "voidspell fetch <source>".');
@@ -75,7 +82,7 @@ function list(args, flags) {
 }
 
 function searchCommand(args, flags) {
-  if (!args.length) fail('Give words or filters, such as: voidspell search table tag:react source:mine');
+  if (!args.length) return list(args, flags);
   const { categories, items } = library();
   const found = search(items, args.join(' '), { categories, ...projectContext(flags, items) });
   if (flags.json) return json(found);
@@ -147,7 +154,7 @@ function add(args, flags) {
   const related = [...new Set(chosen.flatMap((i) => i.related || []))]
     .filter((n) => !lock.skills[n] && !chosen.some((i) => i.name === n) && items.some((i) => i.name === n));
   if (related.length) say(`\nRelated skills (not copied): ${related.join(', ')}\n  voidspell add ${related.join(' ')}`);
-  if (!flags['dry-run']) say('\nNext: voidspell status | voidspell update | voidspell remove <name> | voidspell help');
+  if (!flags['dry-run']) say('\nNext: voidspell update --check | voidspell remove <name> | voidspell help');
   return code;
 }
 
@@ -162,6 +169,8 @@ function statusCommand(args, flags) {
 }
 
 function update(args, flags) {
+  if (flags.check) return statusCommand(args, flags);
+  if (flags.guide) return guideCommand(args, flags);
   const target = resolveTarget(flags);
   const { items } = library();
   const lock = loadLock(target);
@@ -252,6 +261,11 @@ function doctor() {
       if (!names.has(name)) warnings.push(`ARCHITECTURE.md close calls mention a missing skill: ${name}`);
     }
   }
+  for (const home of ['builtin', 'vault']) {
+    const audit = auditLibrary(home);
+    problems.push(...audit.problems.map((p) => `${home}: ${p}`));
+    warnings.push(...audit.warnings.map((w) => `${home}: ${w}`));
+  }
   const presets = loadPresets();
   problems.push(...presets.problems);
   for (const preset of presets.presets) {
@@ -284,6 +298,24 @@ function setup() {
   return 0;
 }
 
+/** Runs one command for the palette and hands back what it printed, instead of printing it. */
+async function act({ args, flags }) {
+  const lines = [];
+  const original = process.stdout.write;
+  process.stdout.write = (chunk) => { lines.push(String(chunk)); return true; };
+  let error = null;
+  try {
+    await TABLE[args[0]](args.slice(1), flags);
+  } catch (caught) {
+    if (!(caught instanceof UserError) && !caught.code) throw caught;
+    error = caught.message;
+  } finally {
+    process.stdout.write = original;
+  }
+  const text = lines.join('').replace(/\u001b\[[0-9;]*m/g, '').replace(/\r/g, '').replace(/\n+$/, '');
+  return { lines: text ? text.split('\n') : [], error };
+}
+
 async function openUi(flags) {
   if (!interactive()) { say(helpText()); return 0; }
   const target = resolveTarget(flags);
@@ -294,7 +326,7 @@ async function openUi(flags) {
   // "my-project\.agent" says where things go without filling the line.
   const near = path.relative(path.dirname(process.cwd()), target.base);
   const choice = await openPalette({
-    ...reload(), target: flags.dir ? target.base : near, organize, reload,
+    ...reload(), target: flags.dir ? target.base : near, organize, reload, act,
     copy: (request, options) => copy(target, request, options),
     fetchSource: (input) => openSource(input, flags),
   });
@@ -303,20 +335,62 @@ async function openUi(flags) {
   if (choice.copied.length) {
     say(`Copied to ${target.base}: ${choice.copied.join(', ')}`);
     if (choice.guide) say(`Guide: ${choice.guide}`);
-    say('Next: voidspell status | voidspell update | voidspell remove <name>');
+    say('Next: voidspell update --check | voidspell remove <name>');
   }
+  if (choice.action === 'run') return TABLE[choice.args[0]](choice.args.slice(1), flags);
   if (choice.action !== 'preset') return 0;
   const code = await presetCommand(['apply', choice.name], { ...flags, setup: choice.setup }, report);
   return choice.names.length ? add(choice.names, flags) || code : code;
 }
 
+/** One command to organize an item: tags, category, favorite, or a category suggestion. */
+async function label(args, flags) {
+  const [name, ...marks] = args;
+  if (!name) fail('Name the item: voidspell label <name> [+tag -tag] [--category <c>] [--favorite|--off] [--suggest]');
+  if (flags.suggest) return categorizeCommand([name], { ...flags, yes: false });
+  const tags = marks.filter((m) => /^[+-]/.test(m));
+  if (!tags.length && !flags.category && !flags.favorite && !flags.off) fail('Say what to change: +tag, -tag, --category <c>, --favorite or --off.');
+  if (tags.length) tagCommand([name, ...tags], flags);
+  if (flags.category) await indexCommand([name], { ...flags, yes: true });
+  if (flags.favorite || flags.off) favoriteCommand([name], flags);
+  return 0;
+}
+
+/** `collection` is the friendly name for presets; `new` makes one, `new --from-project` saves this project's items. */
+function collection(args, flags) {
+  const [action = 'list', ...rest] = args;
+  const verb = action.toLowerCase();
+  const mapped = verb === 'new' ? (flags['from-project'] ? 'save' : 'create') : verb;
+  return presetCommand([mapped, ...rest], flags, report);
+}
+
+const create = (args, flags) => {
+  if (flags.from) return importCommand([flags.from], { ...flags, as: flags.as || args[0] });
+  if (flags['from-project']) return saveCommand(args, flags);
+  return createCommand(args, flags);
+};
+
+const fetchOrUpstream = (args, flags) => {
+  if (flags.check) return upstreamCommand(['check', ...args], flags);
+  if (flags.update) return upstreamCommand(['update', ...args], flags);
+  return (interactive() && !flags.yes && !flags['dry-run'] ? fetchScreen : fetchCommand)(args, flags);
+};
+
+async function doctorCommand(args, flags) {
+  if (flags.fix) {
+    scan();
+    await indexCommand([], flags);
+  }
+  return doctor();
+}
+
 const TABLE = {
   list, search: searchCommand, show, add, status: statusCommand, update, remove: removeCommand, guide: guideCommand,
-  scan, doctor, setup,
+  scan, doctor: doctorCommand, setup, label, collection,
   // In a terminal, fetching has its own screens. --yes and --dry-run keep the plain output.
-  fetch: (args, flags) => (interactive() && !flags.yes && !flags['dry-run'] ? fetchScreen : fetchCommand)(args, flags), upstream: upstreamCommand, index: indexCommand, delete: deleteCommand,
-  create: createCommand, import: importCommand, save: saveCommand, fork: forkCommand, edit: editCommand,
-  tag: tagCommand, favorite: favoriteCommand, category: categoryCommand,
+  fetch: fetchOrUpstream, upstream: upstreamCommand, index: indexCommand, delete: deleteCommand,
+  create, import: importCommand, save: saveCommand, fork: forkCommand, edit: editCommand,
+  tag: tagCommand, favorite: favoriteCommand, category: categoryCommand, categorize: categorizeCommand,
   preset: (args, flags) => presetCommand(args, flags, report),
 };
 

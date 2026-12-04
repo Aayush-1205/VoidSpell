@@ -2,7 +2,7 @@
 import { requirements } from './catalog.js';
 import { listFiles } from './util.js';
 
-export const FILTERS = ['category', 'tag', 'source', 'type', 'is', 'needs'];
+export const FILTERS = ['category', 'tag', 'source', 'type', 'is', 'needs', 'collection', 'group'];
 
 /** Words and `key:value` filters, separated by spaces or commas. */
 export function parseQuery(text) {
@@ -24,8 +24,10 @@ const needsOf = (item) => {
 };
 
 /** Values of one filter are alternatives, except tags, which must all be present. */
-function passes(item, filters, { categories = [], installed = new Set(), outdated = new Set() }) {
-  const title = categories.find((c) => c.id === item.category)?.title.toLowerCase() || '';
+function passes(item, filters, { categories = [], installed = new Set(), outdated = new Set(), collections = new Map() }) {
+  const own = categories.find((c) => c.id === item.category);
+  const title = own?.title.toLowerCase() || '';
+  const group = (own?.group || '').toLowerCase();
   const any = (values, test) => !values.length || values.some(test);
   const is = { favorite: () => item.favorite, installed: () => installed.has(item.name), outdated: () => outdated.has(item.name) };
   return any(filters.category, (v) => item.category.includes(v) || title.includes(v))
@@ -33,6 +35,8 @@ function passes(item, filters, { categories = [], installed = new Set(), outdate
     && any(filters.source, (v) => item.source === v)
     && any(filters.type, (v) => item.kind === v)
     && filters.is.every((v) => Boolean(is[v]?.()))
+    && any(filters.group, (v) => group === v || group.includes(v))
+    && any(filters.collection, (v) => collections.get(v)?.has(item.name))
     && any(filters.needs, (v) => needsOf(item).includes(v));
 }
 

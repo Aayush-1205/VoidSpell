@@ -61,7 +61,11 @@ test('preview: Enter saves, 1 picks the other place, and only real warnings are 
   assert.match(shown, /alpha +someone\/repo[\s\S]*Includes +SKILL\.md[\s\S]*License +none found[\s\S]*Read it before using/);
   assert.match(shown, /enter save to my library +1 this project instead +esc cancel/);
   assert.doesNotMatch(shown, /Scripts|Web hosts|Missing|3 |4 /);
-  assert.deepEqual(box.press('return').effect, { type: 'save', destination: 'library', ids: ['alpha'], resolved: {} });
+  assert.equal(box.press('return').step, 'setup', 'saving to the library first asks about category and collection');
+  assert.match(screen(box.page), /Before saving[\s\S]*Name +alpha[\s\S]*Category +none yet[\s\S]*listed under Uncategorized[\s\S]*enter save to my library/);
+  assert.deepEqual(box.press('return').effect, {
+    type: 'save', destination: 'library', ids: ['alpha'], resolved: {}, plan: { category: null, collection: null },
+  });
   assert.equal(opened(data()).number(1).effect.destination, 'project');
   assert.equal(opened(data({ destination: 'project' })).press('return').effect.destination, 'project');
   assert.match(opened(data({ project: false })).number(1).message, /no project/);
@@ -74,6 +78,7 @@ test('preview: Enter saves, 1 picks the other place, and only real warnings are 
 
 test('scripts need 1, and a used name needs a choice', () => {
   const box = opened(data({ skills: [skill('alpha', { scripts: ['scripts/run.py'] })], taken: { alpha: 'yours', other: 'builtin' } }));
+  box.press('return');
   assert.equal(box.press('return').step, 'confirm');
   assert.equal(box.press('return').effect, null, 'Enter alone does not accept scripts');
   assert.match(screen(box.page), /scripts\/run\.py[\s\S]*Press 1/);
@@ -89,11 +94,79 @@ test('scripts need 1, and a used name needs a choice', () => {
 
   const replace = opened(data({ taken: { alpha: 'builtin' } }));
   replace.press('return');
+  replace.press('return');
   assert.match(screen(replace.page), /built-in item/);
   assert.deepEqual(replace.number(1).effect.resolved, { alpha: { replace: true } });
   const doc = opened(data({ taken: { alpha: 'doc' } }));
   doc.press('return');
+  doc.press('return');
   assert.equal(doc.number(1).effect, null, 'a doc cannot be replaced');
+});
+
+test('before saving: a suggested category, a new or existing category and collection, and a new name', () => {
+  const box = opened(data({
+    suggested: { alpha: 'b' }, collections: [{ name: 'react-ui', home: 'builtin' }, { name: 'mine', home: 'vault' }],
+  }));
+  box.press('return');
+  assert.match(screen(box.page), /Category +Beta \(suggested\)[\s\S]*Collection +none/);
+  assert.doesNotMatch(screen(box.page), /listed under Uncategorized/);
+
+  // 2 picks a category from the list, with a way to make a new one or to leave it out.
+  box.number(2);
+  assert.match(screen(box.page), /1\. Alpha[\s\S]*2\. Beta[\s\S]*3\. New category…[\s\S]*4\. No category/);
+  box.number(1);
+  assert.deepEqual(box.page.plan.category, { id: 'a', title: 'Alpha' });
+  box.number(2);
+  box.number(3);
+  for (const c of 'Data Tools') box.press(c === ' ' ? 'space' : c, c);
+  assert.match(box.press('return').step, /setup/);
+  assert.deepEqual(box.page.plan.category, { create: 'Data Tools', title: 'Data Tools' });
+  assert.match(screen(box.page), /Category +Data Tools \(new\)/);
+  box.number(2);
+  box.number(4);
+  assert.equal(box.page.plan.category, null);
+  assert.match(screen(box.page), /listed under Uncategorized/);
+  box.number(2);
+  box.number(3);
+  for (const c of 'beta') box.press(c, c);
+  assert.match(box.press('return').message, /already exists/);
+  box.press('escape');
+  box.press('escape');
+
+  // 3 does the same for collections.
+  box.number(3);
+  assert.match(screen(box.page), /1\. react-ui +built-in, saved as your copy[\s\S]*2\. mine +yours[\s\S]*3\. New collection…[\s\S]*4\. No collection/);
+  box.number(1);
+  assert.deepEqual(box.page.plan.collection, { name: 'react-ui' });
+  box.number(3);
+  box.number(3);
+  for (const c of 'My Set') box.press(c === ' ' ? 'space' : c, c);
+  box.press('return');
+  assert.deepEqual(box.page.plan.collection, { create: 'my-set', name: 'my-set' });
+  box.number(3);
+  box.number(3);
+  for (const c of 'mine') box.press(c, c);
+  assert.match(box.press('return').message, /already exists/);
+  box.press('escape');
+  box.press('escape');
+
+  // 1 renames the skill before it is saved.
+  box.number(1);
+  for (const c of 'Better Name') box.press(c === ' ' ? 'space' : c, c);
+  box.press('return');
+  assert.match(screen(box.page), /Name +better-name/);
+  const saved = box.press('return').effect;
+  assert.equal(saved.type, 'save');
+  assert.deepEqual(saved.resolved, { alpha: { as: 'better-name' } });
+  assert.deepEqual(saved.plan.collection, { create: 'my-set', name: 'my-set' });
+  const back = opened(data());
+  back.press('return');
+  assert.equal(back.press('escape').step, 'preview', 'esc goes back to the preview');
+  const taken = opened(data({ taken: { alpha: 'yours', other: 'yours' } }));
+  taken.press('return');
+  taken.number(1);
+  for (const c of 'other') taken.press(c, c);
+  assert.match(taken.press('return').message, /already used/);
 });
 
 test('choose several, read the files, then change the category', () => {
@@ -196,7 +269,8 @@ test('fetch session: a SKILL.md link brings its folder; one Enter saves it', () 
   const { vault, project, runIn } = world();
   const hub = fakeGitHub();
   const result = runIn(project, ['fetch', hub.link], hub.options([
-    { see: 'enter save to my library', key: ENTER }, { see: 'Saved 1 skill', key: '1' }, { see: 'Added to this project', key: ENTER },
+    { see: 'enter save to my library', key: ENTER }, { see: 'Before saving', key: ENTER },
+    { see: 'Saved 1 skill', key: '1' }, { see: 'Added to this project', key: ENTER },
   ]));
   assert.equal(result.code, 0, result.out);
   for (const text of ['1 license file', 'LICENSE-other-project', '3 SKILL.md only', 'Saved to your library: ui', 'Also added to this project.']) {
@@ -218,7 +292,8 @@ test('fetch session: file only, more skills from the source, and cancel', () => 
   assert.ok(!exists(vault, 'skills'));
 
   const single = runIn(project, ['fetch', hub.link], hub.options([
-    { see: 'enter save', key: '3' }, { see: '3 whole folder', key: ENTER }, { see: 'Saved 1 skill', key: ENTER },
+    { see: 'enter save', key: '3' }, { see: '3 whole folder', key: ENTER }, { see: 'Before saving', key: ENTER },
+    { see: 'Saved 1 skill', key: ENTER },
   ]));
   assert.match(single.out, /Missing +references\/MORE\.md/);
   assert.deepEqual(fs.readdirSync(path.join(vault, 'skills', 'ui')), ['SKILL.md']);
@@ -226,7 +301,8 @@ test('fetch session: file only, more skills from the source, and cancel', () => 
   // 4 lists the whole source, with the chosen skill still ticked and the mentioned one marked.
   const both = runIn(project, ['fetch', hub.link], hub.options([
     { see: 'enter save', key: '4' }, { see: '[mentioned]', key: '1' }, { see: 'enter continue (2)', key: ENTER },
-    { see: 'enter save', key: ENTER }, { see: 'already in your library', key: '1' }, { see: 'Saved 2 skills', key: ENTER },
+    { see: 'enter save', key: ENTER }, { see: 'Before saving', key: ENTER },
+    { see: 'already in your library', key: '1' }, { see: 'Saved 2 skills', key: ENTER },
   ]));
   assert.equal(both.code, 0, both.out);
   assert.ok(exists(vault, 'skills', 'core', 'SKILL.md'));
@@ -257,6 +333,29 @@ test('fetch session: --here, a bad source, and the plain output for --yes', () =
   assert.match(yes.out, /Use in a project: voidspell add plain/);
 });
 
+test('fetch session: category, collection and name are chosen before saving', () => {
+  const { vault, project, runIn } = world();
+  const hub = fakeGitHub();
+  const result = runIn(project, ['fetch', hub.link], hub.options([
+    { see: 'enter save to my library', key: ENTER },
+    // 2 category: 4 is "New category…" in the sample library (three categories come first).
+    { see: 'Before saving', key: '2' }, { see: 'New category', key: '4' }, { see: 'Name of the new category', key: 'Data' },
+    ' ', 'Tools', ENTER,
+    // 3 collection: 2 is "New collection…" after the one sample collection.
+    { see: 'Data Tools (new)', key: '3' }, { see: 'New collection', key: '2' }, { see: 'Name of the new collection', key: 'my' },
+    ' ', 'stack', ENTER,
+    // 1 rename.
+    { see: 'my-stack (new)', key: '1' }, { see: 'Save this skill as', key: 'fresh' }, ENTER,
+    { see: 'Before saving', key: ENTER }, { see: 'Saved 1 skill', key: ENTER },
+  ]));
+  assert.equal(result.code, 0, result.out);
+  assert.ok(exists(vault, 'skills', 'fresh', 'SKILL.md'));
+  const catalog = JSON.parse(read(vault, 'catalog.json'));
+  assert.deepEqual(catalog.categories, [{ id: 'data-tools', title: 'Data Tools' }]);
+  assert.equal(catalog.skills.find((x) => x.name === 'fresh').category, 'data-tools');
+  assert.deepEqual(JSON.parse(read(vault, 'presets', 'my-stack.json')).skills, ['fresh']);
+});
+
 test('fetching from the palette keeps it open', () => {
   const { vault, project, runIn } = world();
   const source = folder('source');
@@ -265,7 +364,7 @@ test('fetching from the palette keeps it open', () => {
     node: ['--import', pathToFileURL(path.join(repo, 'test', 'tty.js')).href],
     env: { VOIDSPELL_KEYS: JSON.stringify([
       path.join(source, 'pasted'), { see: 'Press enter to see it', key: ENTER }, { see: 'enter save', key: ENTER },
-      { see: 'Saved 1 skill', key: ENTER }, { see: 'Fetched pasted.', key: '\x1b' },
+      { see: 'Before saving', key: ENTER }, { see: 'Saved 1 skill', key: ENTER }, { see: 'Fetched pasted.', key: '\x1b' },
     ]) },
   });
   assert.equal(result.code, 0, result.out);

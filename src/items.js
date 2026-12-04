@@ -7,6 +7,7 @@ import {
   entryFile, findCategory, itemsIn, kindDir, library, loadCatalog, requireItem, rootOf, saveCatalog, summarize,
   UNCATEGORIZED, writeArchitecture,
 } from './catalog.js';
+import { suggestCategory } from './suggest.js';
 import { adoptSaved, dirFor, loadLock, resolveTarget } from './install.js';
 import {
   categoriesFor, claimName, describeEntry, homeFor, replaceFolder, saveEntry, tagList, updateItem,
@@ -218,7 +219,7 @@ export async function editCommand(args, flags) {
 
 export function tagCommand(args, flags) {
   const [query, ...changes] = args;
-  if (!query) fail('Use: voidspell tag <name> +ui -old');
+  if (!query) fail('Use: voidspell label <name> +ui -old');
   const item = requireItem(library().items, query);
   const tags = new Set(item.tags);
   for (const change of changes.flatMap((c) => c.split(',')).filter(Boolean)) {
@@ -233,7 +234,7 @@ export function tagCommand(args, flags) {
 }
 
 export function favoriteCommand(args, flags) {
-  if (!args.length) fail('Use: voidspell favorite <name> [--off]');
+  if (!args.length) fail('Use: voidspell label <name> --favorite (or --off)');
   for (const query of args) {
     const item = requireItem(library().items, query);
     updateItem(item, { favorite: !flags.off }, flags);
@@ -283,5 +284,33 @@ export function categoryCommand(args, flags) {
   saveCatalog(home, catalog);
   if (itemsIn(home).length || fs.existsSync(path.join(rootOf(home), 'ARCHITECTURE.md'))) writeArchitecture(home);
   say(verb === 'rename' ? `Renamed ${own.id}.` : `Removed ${own.id}; its items are in Uncategorized.`);
+  return 0;
+}
+
+/**
+ * Suggests a category for items that have none. Without --yes it only shows the
+ * suggestions; with --yes it applies the confident ones. Names limit the items.
+ */
+export function categorizeCommand(args, flags) {
+  const { categories, items } = library();
+  const pool = args.length ? args.map((query) => requireItem(items, query)) : items.filter((i) => i.category === UNCATEGORIZED.id);
+  if (!pool.length) {
+    say('Nothing is uncategorized.');
+    return 0;
+  }
+  let changed = 0;
+  for (const item of pool) {
+    const found = suggestCategory(item, categories);
+    const label = found ? `${found.category.id}${found.confident ? '' : ' (weak)'}` : 'no match';
+    say(`  ${item.name.padEnd(28)}${item.category.padEnd(16)}-> ${label}`);
+    if (!flags.yes || !found?.confident || found.category.id === item.category) continue;
+    if (item.home === 'builtin' && !flags.builtin) {
+      say('    built in: use --builtin in a copy of the repository, or set it in your vault with voidspell index.');
+      continue;
+    }
+    updateItem(item, { category: found.category.id }, flags);
+    changed += 1;
+  }
+  say(flags.yes ? `Moved ${changed} item${changed === 1 ? '' : 's'}.` : 'Run again with --yes to apply the confident suggestions.');
   return 0;
 }

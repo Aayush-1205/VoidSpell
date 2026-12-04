@@ -1,10 +1,13 @@
 /** Layout B: a search-first command palette. State and drawing are pure so they can be tested. */
 import fs from 'node:fs';
 import { entryFile } from '../catalog.js';
+import { COMMANDS } from '../help.js';
 import { parseQuery, search } from '../query.js';
+import { suggestCategory } from '../suggest.js';
 import { isSafeName, readText, UserError } from '../util.js';
+import { sentence, startTask } from './tasks.js';
 import { fetchDriver, fetchStart, reduceFetch, renderFetch } from './fetch.js';
-import { clamp, count, fit, header, keyLine, roles, runScreen, windowed, wrap } from './screen.js';
+import { clamp, count, fit, header, homeHeader, keyLine, roles, runScreen, windowed, wrap } from './screen.js';
 import { terminalTheme, theme } from './theme.js';
 
 // Collections are presets: the id and the command keep that name.
@@ -17,7 +20,7 @@ export function createState({ categories, items }, installed = new Set(), { pres
   return {
     categories, items, presets, installed, outdated, query: '', category: null, tab: 0, cursor: 0, selected: new Set(),
     view: 'list', scroll: 0, preview: [], menu: null, effect: null, message: '', done: null,
-    review: null, result: null, fetch: null, copied: [], fetched: [], guide: null,
+    review: null, result: null, fetch: null, copied: [], fetched: [], guide: null, commands: { cursor: 0 },
   };
 }
 
@@ -52,9 +55,15 @@ export function visible(state) {
   }
   const category = activeCategory(state);
   const pool = poolOf(state).filter((item) => !category || item.category === category.id);
-  const found = search(pool, state.query, { categories: state.categories, installed: state.installed, outdated: state.outdated });
+  const found = search(pool, state.query, {
+    categories: state.categories,
+    installed: state.installed,
+    outdated: state.outdated,
+    collections: new Map(state.presets.map((p) => [p.name, new Set(p.items)])),
+  });
   if (!isGrouped(state)) return found;
-  const order = new Map(state.categories.map((c, index) => [c.id, index]));
+  // Items with no category come first, so they get noticed and sorted.
+  const order = new Map([...state.categories.map((c, index) => [c.id, index]), ['uncategorized', -1]]);
   return found.sort((a, b) => order.get(a.category) - order.get(b.category));
 }
 
@@ -65,66 +74,87 @@ const chosen = (state) => {
 };
 
 const BACK = ['escape', 'left', 'backspace'];
-const HELP_LINES = 24;
+const HELP_LINES = 120;
 
 /** A link, owner/repo, folder path or install command typed or pasted into the search box. */
 export const isSource = (query) => /^(https:\/\/|file:\/\/)\S+$|^(npx|bunx|pnpm|yarn) \S|^[A-Za-z]:\\\S|^[\w.-]+\/[\w.-]+(@[\w.-]+)?$/
   .test(query.trim());
 
-/** What "Add to" offers for the chosen items, at the current step. */
+/** What the actions menu offers for the chosen items, at the current step. */
 export function menuEntries(state) {
   const { names, step } = state.menu;
   const picked = state.items.filter((item) => names.includes(item.name));
-  if (step === 'category') {
-    return state.categories.map((c) => ({
-      label: c.title, note: picked.every((i) => i.category === c.id) ? 'current' : '',
-      effect: { type: 'category', names, category: c.id },
-    }));
-  }
   const favorite = picked.every((item) => item.favorite);
-  const collections = state.presets.map((preset) => {
-    const inside = names.filter((name) => preset.items.includes(name)).length;
-    const remove = inside === names.length;
-    const note = [
-      preset.home === 'vault' ? 'mine' : `built-in${remove ? '' : ', saved as your copy'}`,
-      !remove && inside ? `has ${inside} of ${names.length}` : '',
-    ].filter(Boolean).join(', ');
-    const entry = { label: `${remove ? 'Remove from' : 'Add to'} ${preset.name}`, note };
-    if (!remove) return { ...entry, effect: { type: 'collect', names, collection: preset.name } };
-    // A collection cannot be empty: removing the last items means deleting it.
-    if (preset.items.every((name) => names.includes(name))) {
-      return preset.home === 'vault' ? { ...entry, confirm: preset }
-        : { ...entry, refuse: 'A built-in collection cannot be emptied.' };
-    }
-    return { ...entry, effect: { type: 'drop', names, collection: preset.name } };
-  });
+  if (step === 'category') {
+    const suggestion = picked.length === 1 ? suggestCategory(picked[0], state.categories)?.category : null;
+    const entry = (c, note) => ({ label: c.title, note, effect: { type: 'category', names, category: c.id } });
+    const rest = state.categories.filter((c) => c.id !== suggestion?.id).map((c) => entry(c, picked.every((i) => i.category === c.id) ? 'current' : ''));
+    return [
+      ...(suggestion && picked[0].category !== suggestion.id ? [entry(suggestion, 'suggested')] : []),
+      ...rest,
+      { label: 'New category…', note: 'type a name', step: 'name', kind: 'category' },
+    ];
+  }
+  if (step === 'collection') {
+    const collections = state.presets.map((preset) => {
+      const inside = names.filter((name) => preset.items.includes(name)).length;
+      const remove = inside === names.length;
+      const note = [
+        remove ? 'already in it, enter removes' : '',
+        preset.home === 'vault' ? 'yours' : `built-in${remove ? '' : ', saved as your copy'}`,
+        !remove && inside ? `has ${inside} of ${names.length}` : '',
+      ].filter(Boolean).join(', ');
+      const entry = { label: preset.name, note };
+      if (!remove) return { ...entry, effect: { type: 'collect', names, collection: preset.name } };
+      // A collection cannot be empty: removing the last items means deleting it.
+      if (preset.items.every((name) => names.includes(name))) {
+        return preset.home === 'vault' ? { ...entry, confirm: preset } : { ...entry, refuse: 'A built-in collection cannot be emptied.' };
+      }
+      return { ...entry, effect: { type: 'drop', names, collection: preset.name } };
+    });
+    return [...collections, { label: 'New collection…', note: 'type a name', step: 'name', kind: 'collection' }];
+  }
+  const category = picked.length === 1 ? state.categories.find((c) => c.id === picked[0].category)?.title : '';
+  const inCollections = state.presets.filter((p) => names.every((n) => p.items.includes(n))).length;
   return [
-    {
-      label: `${favorite ? 'Remove from' : 'Add to'} Favorites`, note: '',
-      effect: { type: 'favorite', names, on: !favorite },
-    },
-    ...collections,
-    { label: 'New collection…', note: '', step: 'name' },
-    { label: 'Change category…', note: '', step: 'category' },
+    { label: 'Put in a category…', note: picked.length === 1 ? (category || 'not set yet') : 'choose where they go', step: 'category' },
+    { label: 'Add to a collection…', note: inCollections ? `in ${inCollections} now` : 'a set you can add to projects in one step', step: 'collection' },
+    { label: favorite ? 'Remove from favorites' : 'Add to favorites', note: 'favorites are shown first', effect: { type: 'favorite', names, on: !favorite } },
   ];
 }
+
+const nameFor = (kind) => (kind === 'category' ? 'category' : 'collection');
 
 function reduceMenu(state, next, name, key, text) {
   const { menu } = state;
   const stay = (changes) => ({ ...next, menu: { ...menu, ...changes } });
   const close = (effect) => ({ ...next, view: 'list', menu: null, effect });
-  // Back goes to the first step, then to the list.
-  const back = () => (menu.step === 'choose' ? close(null) : stay({ step: 'choose', cursor: menu.from, text: '' }));
+  // Back goes one step at a time, then to the list.
+  const back = () => {
+    const trail = menu.trail || [];
+    if (!trail.length) return close(null);
+    const last = trail[trail.length - 1];
+    return stay({ step: last.step, cursor: last.cursor, text: '', trail: trail.slice(0, -1) });
+  };
+  const enter = (step, extra = {}) => stay({ step, cursor: 0, text: '', trail: [...(menu.trail || []), { step: menu.step, cursor: menu.cursor }], ...extra });
   if (menu.step === 'name') {
     if (name === 'escape' || name === 'left') return back();
     if (name === 'backspace') return stay({ text: menu.text.slice(0, -1) });
+    const category = menu.kind === 'category';
     if (name === 'return') {
+      if (category) {
+        const title = menu.text.trim();
+        if (!title) return { ...next, message: 'Type a name for the category.' };
+        if (state.categories.some((c) => c.title.toLowerCase() === title.toLowerCase())) return { ...next, message: `"${title}" already exists.` };
+        return close({ type: 'newCategory', names: menu.names, title });
+      }
       const collection = menu.text.replace(/-+$/, '');
       if (!isSafeName(collection)) return { ...next, message: 'Type a name using letters, digits and hyphens.' };
       if (state.presets.some((p) => p.name === collection)) return { ...next, message: `"${collection}" already exists.` };
       return close({ type: 'create', names: menu.names, collection });
     }
     if (!text || text.length !== 1 || key?.ctrl || key?.meta) return next;
+    if (category) return text < ' ' ? next : stay({ text: `${menu.text}${text}`.replace(/^\s+/, '').slice(0, 40) });
     const letter = text === ' ' ? '-' : text.toLowerCase();
     if (!/^[a-z0-9-]$/.test(letter)) return { ...next, message: 'Use letters, digits and hyphens.' };
     return stay({ text: `${menu.text}${letter}`.replace(/^-+/, '').slice(0, 64) });
@@ -140,12 +170,11 @@ function reduceMenu(state, next, name, key, text) {
   if (name === 'pageup') return move(-10);
   if (name === 'pagedown') return move(10);
   if (BACK.includes(name)) return back();
-  if (name !== 'return') return next;
-  const entry = entries[menu.cursor];
-  if (entry.step) return stay({ step: entry.step, from: menu.cursor, cursor: 0 });
-  if (entry.confirm) {
-    return stay({ step: 'confirm', from: menu.cursor, collection: entry.confirm.name, replaces: entry.confirm.replaces });
-  }
+  const quick = /^[1-9]$/.test(text || '') ? Number(text) - 1 : -1;
+  if (name !== 'return' && !(quick >= 0 && quick < entries.length)) return next;
+  const entry = entries[name === 'return' ? menu.cursor : quick];
+  if (entry.step) return enter(entry.step, { kind: entry.kind });
+  if (entry.confirm) return enter('confirm', { collection: entry.confirm.name, replaces: entry.confirm.replaces });
   return entry.refuse ? { ...next, message: entry.refuse } : close(entry.effect);
 }
 
@@ -235,6 +264,141 @@ export function copiedState(state, data, result) {
   };
 }
 
+// Editing needs the whole terminal, so it is not offered here.
+const COMMAND_ROWS = COMMANDS.flatMap((g) => g.rows.filter(([usage]) => !usage.startsWith('voidspell edit')).map(([usage, short, detail, example]) => ({ group: g.group, usage, short, detail, example })));
+
+const choicesOf = (step, values) => (typeof step.choices === 'function' ? step.choices(values) : step.choices);
+/** Where a question starts: its first choice, and the marks already on. */
+const begin = (task, at, values) => ({ at, cursor: task.steps[at].start || 0, text: '', marks: task.steps[at].marked ? task.steps[at].marked(values) : [] });
+
+const nextStep = (task, values, from) => task.steps.findIndex((step, index) => index > from && (!step.when || step.when(values)));
+
+/** Starts the chosen command: a task to go through, a place to go to, a change to make, or a reason it cannot start. */
+function conclude(state, next, out, loadPreview, plan) {
+  const list = { ...next, view: 'list', task: null, effect: null };
+  if (!out) return list;
+  if (out.message) return { ...list, message: out.message };
+  if (out.effect) return { ...list, effect: out.effect };
+  if (out.steps) {
+    const first = nextStep(out, {}, -1);
+    return { ...next, view: 'task', task: { ...out, values: {}, at: first, history: [], cursor: out.steps[first].start || 0, text: '', marks: out.steps[first].marked ? out.steps[first].marked({}) : [] } };
+  }
+  const names = (tabOf(state) === 'presets' && !state.selected.size ? [] : chosen(state).map((item) => item.name));
+  const presetsAt = VIEWS.findIndex((v) => v.id === 'presets');
+  const press = (from, name) => reduce(from, { name }, undefined, loadPreview, plan);
+  switch (out.jump) {
+    case 'search': return { ...list, message: 'Type words in the search box. Add filters such as tag:react.' };
+    case 'preview': return visible(list)[list.cursor] ? press(list, 'right') : { ...list, message: 'Highlight an item first.' };
+    case 'add': return press(list, 'return');
+    case 'help': return { ...list, view: 'help', scroll: 0 };
+    case 'presets': return { ...list, tab: presetsAt, cursor: 0, query: '', message: 'Collections: enter adds one to this project.' };
+    case 'menu': return { ...list, view: 'menu', menu: { names, step: out.step, cursor: 0, trail: [], text: '' } };
+    case 'apply': {
+      const at = state.presets.findIndex((p) => p.name === out.name);
+      return at < 0 ? { ...list, message: 'That collection is gone.' } : press({ ...list, tab: presetsAt, query: '', category: null, cursor: at }, 'return');
+    }
+    case 'fetch':
+      return isSource(out.input) ? press({ ...list, query: out.input }, 'return')
+        : { ...list, message: 'That is not a link, owner/repo or folder path.' };
+    default: return list;
+  }
+}
+
+function runCommand(state, next, row, loadPreview, plan) {
+  const ctx = {
+    items: state.items, installed: state.installed, presets: state.presets, categories: state.categories,
+    names: tabOf(state) === 'presets' && !state.selected.size ? [] : chosen(state).map((item) => item.name),
+    current: tabOf(state) === 'presets' ? null : visible(state)[state.cursor],
+  };
+  return conclude(state, next, startTask(row.usage, ctx), loadPreview, plan);
+}
+
+function reduceCommands(state, next, name, text, loadPreview, plan) {
+  const last = COMMAND_ROWS.length - 1;
+  const go = (n) => ({ ...next, commands: { cursor: clamp(state.commands.cursor + n, last) } });
+  if (name === 'up') return go(-1);
+  if (name === 'down') return go(1);
+  if (name === 'pageup') return go(-8);
+  if (name === 'pagedown') return go(8);
+  if (name === 'return') return runCommand({ ...state, view: 'list' }, { ...next, view: 'list' }, COMMAND_ROWS[state.commands.cursor], loadPreview, plan);
+  return BACK.includes(name) || text === '/' ? { ...next, view: 'list' } : next;
+}
+
+/** One question of a command at a time: a choice, a typed name, or a yes. */
+function reduceTask(state, next, name, text, key, loadPreview, plan) {
+  const { task } = state;
+  const step = task.steps[task.at];
+  const stay = (changes) => ({ ...next, task: { ...task, ...changes } });
+  const back = () => {
+    if (!task.history.length) return { ...next, view: 'commands', task: null };
+    const at = task.history[task.history.length - 1];
+    return stay({ ...begin(task, at, task.values), history: task.history.slice(0, -1) });
+  };
+  const advance = (values) => {
+    const to = nextStep(task, values, task.at);
+    if (to < 0) return conclude({ ...state, view: 'list' }, next, task.finish(values), loadPreview, plan);
+    return stay({ ...begin(task, to, values), values, history: [...task.history, task.at] });
+  };
+  if (step.kind === 'multi') {
+    const options = choicesOf(step, task.values);
+    const last = options.length - 1;
+    const move = (n) => stay({ cursor: clamp(task.cursor + n, last) });
+    if (name === 'up') return move(-1);
+    if (name === 'down') return move(1);
+    if (name === 'pageup') return move(-10);
+    if (name === 'pagedown') return move(10);
+    if (name === 'space' || text === ' ') {
+      const value = options[task.cursor]?.value;
+      if (value === undefined) return next;
+      return stay({ marks: task.marks.includes(value) ? task.marks.filter((m) => m !== value) : [...task.marks, value] });
+    }
+    if (name === 'return') {
+      if (!task.marks.length) return { ...next, message: options.length ? 'Mark at least one with space.' : 'Nothing to choose here.' };
+      return advance({ ...task.values, [step.key]: options.map((o) => o.value).filter((v) => task.marks.includes(v)) });
+    }
+    return BACK.includes(name) ? back() : next;
+  }
+  if (step.kind === 'pick') {
+    const options = choicesOf(step, task.values);
+    const last = options.length - 1;
+    const move = (n) => stay({ cursor: clamp(task.cursor + n, last) });
+    if (name === 'up') return move(-1);
+    if (name === 'down') return move(1);
+    if (name === 'pageup') return move(-10);
+    if (name === 'pagedown') return move(10);
+    if (BACK.includes(name)) return back();
+    const quick = /^[1-9]$/.test(text || '') ? Number(text) - 1 : -1;
+    const at = name === 'return' ? task.cursor : quick <= last ? quick : -1;
+    return at < 0 ? next : advance({ ...task.values, [step.key]: options[at].value });
+  }
+  if (step.kind === 'confirm') {
+    if (name === 'return') return advance(task.values);
+    return BACK.includes(name) ? back() : next;
+  }
+  if (name === 'escape' || name === 'left') return back();
+  if (name === 'backspace') return stay({ text: task.text.slice(0, -1) });
+  if (name === 'return') {
+    const error = step.check(task.text, task.values);
+    return error ? { ...next, message: error } : advance({ ...task.values, [step.key]: task.text });
+  }
+  if (!text || text.length !== 1 || key?.ctrl || key?.meta || text < ' ') return next;
+  if (step.loose) return stay({ text: `${task.text}${text}`.replace(/^\s+/, '').slice(0, step.max || 40) });
+  const letter = text === ' ' ? '-' : text.toLowerCase();
+  if (!/^[a-z0-9-]$/.test(letter)) return { ...next, message: 'Use letters, digits and hyphens.' };
+  return stay({ text: `${task.text}${letter}`.replace(/^-+/, '').slice(0, 64) });
+}
+
+/** What a command printed, to read and scroll. */
+function reduceOutput(state, next, name) {
+  const last = Math.max(0, state.output.lines.length - 1);
+  const scroll = (n) => ({ ...next, output: { ...state.output, scroll: clamp(state.output.scroll + n, last) } });
+  if (name === 'up') return scroll(-1);
+  if (name === 'down') return scroll(1);
+  if (name === 'pageup') return scroll(-10);
+  if (name === 'pagedown' || name === 'space') return scroll(10);
+  return BACK.includes(name) || name === 'return' ? { ...next, view: 'list', output: null } : next;
+}
+
 export function reduce(state, key, text, loadPreview = () => [], plan = (request) => guessPlan(state, request)) {
   const next = { ...state, message: '' };
   const name = key?.name === 'enter' ? 'return' : key?.name;
@@ -246,6 +410,9 @@ export function reduce(state, key, text, loadPreview = () => [], plan = (request
     return { ...next, view: 'list', fetch: null, query: '', cursor: 0, effect: { type: 'fetched', page } };
   }
   if (state.view === 'menu') return reduceMenu(state, next, name, key, text);
+  if (state.view === 'commands') return reduceCommands(state, next, name, text, loadPreview, plan);
+  if (state.view === 'task') return reduceTask(state, next, name, text, key, loadPreview, plan);
+  if (state.view === 'output') return reduceOutput(state, next, name);
   if (state.view === 'help') {
     if (name === 'up') return { ...next, scroll: clamp(state.scroll - 1, HELP_LINES) };
     if (name === 'down') return { ...next, scroll: clamp(state.scroll + 1, HELP_LINES) };
@@ -263,14 +430,22 @@ export function reduce(state, key, text, loadPreview = () => [], plan = (request
   }
   const rows = visible(state);
   const current = rows[state.cursor];
-  if (key?.ctrl && name === 'a') {
+  const shortcuts = { a: 'choose', g: 'category', l: 'collection' };
+  if (key?.ctrl && shortcuts[name]) {
     // Collections themselves cannot be put in collections, only selected items.
     const names = presets && !state.selected.size ? [] : chosen(state).map((item) => item.name);
     if (!names.length) {
-      return { ...next, message: presets ? 'Select items in Library first, then press ctrl+a.' : 'Nothing to add.' };
+      return { ...next, message: presets ? 'Select items in Library first, then use ctrl+a.' : 'Highlight an item first.' };
     }
-    return { ...next, view: 'menu', menu: { names, step: 'choose', cursor: 0, from: 0, text: '' } };
+    return { ...next, view: 'menu', menu: { names, step: shortcuts[name], cursor: 0, trail: [], text: '' } };
   }
+  if (key?.ctrl && name === 'f') {
+    const names = presets && !state.selected.size ? [] : chosen(state).map((item) => item.name);
+    if (!names.length) return { ...next, message: 'Highlight an item first.' };
+    const on = !chosen(state).every((item) => item.favorite);
+    return { ...next, effect: { type: 'favorite', names, on } };
+  }
+  if (key?.ctrl && name === 'p') return { ...next, view: 'commands', commands: { cursor: 0 } };
   const move = (n) => ({ ...next, cursor: clamp(state.cursor + n, Math.max(0, rows.length - 1)) });
   const typed = (query) => ({ ...next, query, cursor: 0 });
   if (name === 'up') return move(-1);
@@ -322,6 +497,8 @@ export function reduce(state, key, text, loadPreview = () => [], plan = (request
   if (name === 'backspace') return typed(state.query.slice(0, -1));
   // "?" starts no search, so it opens the list of keys. Inside a link it is typed.
   if (text === '?' && !state.query) return { ...next, view: 'help', scroll: 0 };
+  // "/" at the start of an empty search lists every command.
+  if (text === '/' && !state.query) return { ...next, view: 'commands', commands: { cursor: 0 } };
   if (text && text.length === 1 && text > ' ' && !key?.ctrl && !key?.meta) return typed(state.query + text);
   return next;
 }
@@ -389,7 +566,7 @@ function listLines(state, list, room, width, colors) {
 }
 
 /** What is known about the highlighted item, as short labelled blocks. */
-function detailLines(state, item, width, height, { brand, accent, hint, ok }) {
+function detailLines(state, item, width, height, { brand, accent, hint, ok, warn }) {
   const room = Math.max(1, width - 1);
   if (tabOf(state) === 'presets') {
     const items = item.items.map((name) => (state.installed.has(name) ? ` ${fit(name, room - 3)} ${ok('✓')}` : ` ${fit(name, room - 1)}`));
@@ -408,12 +585,14 @@ function detailLines(state, item, width, height, { brand, accent, hint, ok }) {
     item.favorite ? 'Favorite' : '', item.tags?.length ? `Tags: ${item.tags.join(', ')}` : '',
   ].filter(Boolean).join('  ·  ');
   const here = state.installed.has(item.name) ? [ok('✓ Already in this project')] : [];
+  const unsorted = item.category === 'uncategorized';
+  const nudge = unsorted ? wrap('No category yet. Press ctrl+g to choose one, or ctrl+l for a collection.', room, 2).map((l) => warn(l)) : [];
   if (height <= 6) {
     const lines = wrap(item.useWhen || '', Math.max(1, room - 12), height >= 6 ? 2 : 1)
       .map((l, i) => `${hint((i ? '' : 'Use it for').padEnd(12))}${l}`);
     return [
       `${brand(fit(item.name, room))}${plainLength(item.name) + category.length + 5 <= room ? hint(`  ·  ${category}`) : ''}`,
-      ...lines, item.notFor && `${hint('Not for     ')}${fit(item.notFor, Math.max(1, room - 12))}`,
+      unsorted && warn(fit('No category yet: press ctrl+g', room)), ...lines, item.notFor && `${hint('Not for     ')}${fit(item.notFor, Math.max(1, room - 12))}`,
       related && `${hint('Goes with   ')}${fit(related, Math.max(1, room - 12))}`, hint(fit(facts, room)),
     ].filter(Boolean).slice(0, height);
   }
@@ -421,16 +600,16 @@ function detailLines(state, item, width, height, { brand, accent, hint, ok }) {
   return [
     brand(fit(item.name, room)), hint(fit(category, room)),
     ...block('Use it for', item.useWhen, 4), ...block('Not for', item.notFor, 3), ...block('Goes well with', related, 3),
-    '', ...wrap(facts, room, 2).map((l) => hint(l)), ...here,
+    '', ...wrap(facts, room, 2).map((l) => hint(l)), ...here, ...(nudge.length ? ['', ...nudge] : []),
   ].slice(0, height);
 }
 
 function emptyText(state) {
   if (state.query) return 'Nothing matches. Press esc to clear the search.';
-  if (tabOf(state) === 'favorites') return 'No favorites yet. Highlight an item and press ctrl+a.';
+  if (tabOf(state) === 'favorites') return 'No favorites yet. Highlight an item and press ctrl+f.';
   if (tabOf(state) === 'mine') return 'Nothing of your own yet. Paste a link above to fetch a skill.';
   if (tabOf(state) === 'installed') return 'Nothing copied here yet. Pick one in Library and press enter.';
-  if (tabOf(state) === 'presets') return 'No collections yet. Select items in Library, then press ctrl+a.';
+  if (tabOf(state) === 'presets') return 'No collections yet. Select items in Library, then press ctrl+l.';
   return 'Nothing here yet.';
 }
 
@@ -447,19 +626,26 @@ function tabs(state, width, { color, hint, bold, tab }) {
   return ` ${VIEWS.map(paint).join(gap)}`;
 }
 
+/** The main keys, and a second line of shortcuts under them when the window is tall enough. */
 function listKeys(state, current) {
   const escape = [`esc ${state.query ? 'clear' : activeCategory(state) ? 'back' : 'quit'}`, 0];
-  if (isSource(state.query)) return [['enter fetch', 0], escape];
+  if (isSource(state.query)) return { main: [['enter fetch', 0], escape], more: [] };
   if (tabOf(state) === 'presets') {
-    return [
-      current && ['enter apply', 0], current && ['→ details', 3], state.selected.size && ['ctrl+a organize', 2],
-      ['shift+tab next view', 1], ['? help', 1], escape,
-    ];
+    return {
+      main: [current && ['enter apply', 0], current && ['→ details', 3], state.selected.size && ['ctrl+a actions', 2], ['shift+tab next view', 1], escape],
+      more: [['/ commands', 1], ['? help', 0]],
+    };
   }
-  return [
-    current && ['enter copy', 0], current && ['space select', 2], current && ['ctrl+a organize', 4],
-    [`tab ${activeCategory(state) ? 'next' : 'category'}`, 3], activeCategory(state) && ['← all', 1], ['? help', 1], escape,
-  ];
+  return {
+    main: [
+      current && ['enter add here', 0], current && ['space select', 2], current && ['ctrl+a actions', 1],
+      [`tab ${activeCategory(state) ? 'next' : 'filter'}`, 2], activeCategory(state) && ['← all', 1], escape,
+    ],
+    more: [
+      current && ['ctrl+g category', 0], current && ['ctrl+l collection', 1], current && ['ctrl+f favorite', 2],
+      ['/ commands', 1], ['? help', 0],
+    ],
+  };
 }
 
 /** The main screen: views, search, the list and what the highlighted item is for. */
@@ -477,14 +663,19 @@ function listScreen(state, { rows, width, target }, colors) {
   const query = typed.length > space ? `…${typed.slice(1 - space).join('')}` : state.query;
   const prompt = ` ${accent('›')} ${fit(query, space)}▏${state.query ? '' : hint(fit('Search, or paste a link', Math.max(1, space - 2)))}`;
   const head = [
-    header('', width, colors, target ? `Project: ${target.replace(/[\\/]\.agent$/, '')}` : ''),
+    ...homeHeader(width, rows, colors, target ? `Project: ${target.replace(/[\\/]\.agent$/, '')}` : ''),
+    ...(rows >= 22 ? [''] : []),
     tabs(state, width, colors),
     ...(rows >= 22 ? [''] : []),
     picked ? `${padTo(prompt, width - picked.length - 1)}${accent(picked)}` : prompt,
     hint(location(state, list, width)),
     line,
   ];
-  const foot = [line, ...(state.message ? [` ${ok(fit(state.message, width - 1))}`] : []), keyLine(listKeys(state, current), width, colors)];
+  const keys = listKeys(state, current);
+  const foot = [
+    line, ...(state.message ? [` ${ok(fit(state.message, width - 1))}`] : []), keyLine(keys.main, width, colors),
+    ...(rows >= 16 && keys.more.length ? [keyLine(keys.more, width, colors)] : []),
+  ];
   const room = Math.max(1, rows - head.length - foot.length);
   const nothing = hint(fit(link ? ' This looks like a link. Press enter to see it before saving.' : ` ${emptyText(state)}`, width));
 
@@ -507,10 +698,17 @@ function listScreen(state, { rows, width, target }, colors) {
 }
 
 const HELP = [
-  ['Find', [['type', 'search by words; add filters such as tag:react'], ['paste', 'a link, then enter, to fetch a skill'],
-    ['tab', 'next category'], ['←', 'back to all categories'], ['shift+tab', 'next view']]],
-  ['Act', [['↑ ↓', 'move'], ['space', 'select several'], ['enter', 'review, then copy'], ['→', 'read the skill'],
-    ['ctrl+a', 'favorite, collection or category']]],
+  ['Find', [['type', 'search by words; add filters such as tag:react or group:design'], ['paste', 'a link, then enter, to fetch a skill'],
+    ['tab', 'step through categories; shift+tab switches view'], ['←', 'back to all categories'],
+    ['/', 'list every command, with what it does and an example']]],
+  ['Add to your project', [['enter', 'review the highlighted skill, then add it to .agent/'], ['space', 'select several, then press enter once'],
+    ['→', 'read the skill before adding it']]],
+  ['Organize (works on the highlighted or selected items)', [
+    ['ctrl+a', 'actions menu: category, collection, favorite'],
+    ['ctrl+g', 'put in a category: pick one, or make a new one. Items with no category show first'],
+    ['ctrl+l', 'add to a collection, or make a new one. A collection is a set you add to projects in one step'],
+    ['ctrl+f', 'add to or remove from favorites; favorites are listed first'],
+    ['1-9', 'in any menu, pick that numbered choice']]],
   ['Marks', [['●', 'selected'], ['✓', 'already in this project'], ['★', 'favorite']]],
   ['Leave', [['esc', 'one step back, then quit'], ['ctrl+c', 'quit at once']]],
 ];
@@ -535,10 +733,12 @@ function helpScreen({ rows, width, scroll }, colors) {
   return [...head, ...shown, ...foot];
 }
 
+const PICK = [['enter select', 0], ['1-9 quick pick', 2], ['↑↓ move', 1], ['esc back', 0]];
 const MENU_HINTS = {
-  choose: [['enter confirm', 0], ['↑↓ choose', 1], ['esc back', 0]], category: [['enter move', 0], ['↑↓ choose', 1], ['esc back', 0]],
+  choose: PICK, category: PICK, collection: PICK,
   name: [['enter create', 0], ['esc back', 0]], confirm: [['enter delete', 0], ['esc keep it', 0]],
 };
+const MENU_TITLES = { choose: 'Actions', category: 'Put in a category', collection: 'Add to a collection' };
 
 const PLANNED = {
   install: 'new', update: 'will update', current: 'already up to date', adopt: 'already here',
@@ -623,24 +823,89 @@ function sheetLines(state, { rows, width, target }, colors) {
 }
 
 /** The "Add to" screen. */
+/** Every command, with what it does; enter uses it here or says how to run it in a terminal. */
+/** One question of a command, with its choices, typed name or yes/no. */
+function taskScreen(state, { rows, width }, colors) {
+  const { hint, selected, warn, rule, accent } = colors;
+  const line = rule('─'.repeat(width));
+  const { task } = state;
+  const step = task.steps[task.at];
+  const question = sentence(step.label, task.values);
+  const lines = [header(task.title, width, colors), line, ...wrap(question, width - 2, 3).map((l) => ` ${accent(l)}`), ''];
+  const keys = {
+    multi: [['space mark', 0], ['enter continue', 0], ['↑↓ move', 1], ['esc back', 0]],
+    pick: [['enter choose', 0], ['1-9 quick pick', 2], ['↑↓ move', 1], ['esc back', 0]],
+    text: [['enter continue', 0], ['esc back', 0]],
+    confirm: [['enter yes', 0], ['esc no', 0]],
+  }[step.kind];
+  const footer = [line, state.message ? ` ${warn(fit(state.message, width - 1))}` : keyLine(keys, width, colors)];
+  const room = Math.max(1, rows - lines.length - footer.length);
+  if (step.kind === 'text') lines.push(` › ${fit(`${task.text}▏`, width - 4)}`);
+  if (step.kind === 'pick' || step.kind === 'multi') {
+    const many = step.kind === 'multi';
+    const entries = choicesOf(step, task.values).map((choice, index) => {
+      const current = index === task.cursor;
+      const mark = many ? (task.marks.includes(choice.value) ? '[x]' : '[ ]') : index < 9 ? `${index + 1}.` : '  ';
+      const start = `${current ? '›' : ' '} ${mark} ${fit(choice.label, 34).padEnd(34)}`;
+      const row = fit(`${start}${choice.note ? `  ${choice.note}` : ''}`, width);
+      const text = current ? selected(row.padEnd(width)) : `${row.slice(0, start.length)}${hint(row.slice(start.length))}`;
+      return { item: true, current, text };
+    });
+    lines.push(...windowed(entries, room, width, hint));
+  }
+  return [...lines.slice(0, rows - footer.length), ...footer];
+}
+
+/** What a command printed. */
+function outputScreen(state, { rows, width }, colors) {
+  const { rule, hint } = colors;
+  const line = rule('─'.repeat(width));
+  const { title, lines: all, scroll } = state.output;
+  const room = Math.max(1, rows - 4);
+  const last = Math.min(all.length, scroll + room);
+  const range = all.length > room ? `lines ${scroll + 1}–${last} of ${all.length}` : '';
+  return [
+    header(title, width, colors), line,
+    ...all.slice(scroll, scroll + room).map((l) => fit(` ${l}`, width)), line,
+    keyLine([['esc back to list', 0], all.length > room && ['↑↓ scroll', 1], range && [range, 2]], width, colors) || hint(''),
+  ];
+}
+
+function commandsScreen(state, { rows, width }, colors) {
+  const { accent, hint, rule, selected } = colors;
+  const line = rule('─'.repeat(width));
+  const at = state.commands.cursor;
+  const row = COMMAND_ROWS[at];
+  const detail = [accent(fit(` ${row.usage}`, width)), ...wrap(row.detail, width - 2, 3).map((l) => hint(` ${l}`)), hint(fit(` Example: ${row.example}`, width))];
+  const head = [header('Commands', width, colors), line];
+  const foot = [line, ...detail, line, keyLine([['enter use it', 0], ['↑↓ move', 1], ['esc back', 0]], width, colors)];
+  const room = Math.max(1, rows - head.length - foot.length);
+  const entries = COMMAND_ROWS.map((r, index) => {
+    const current = index === at;
+    const text = fit(`${current ? '›' : ' '} ${fit(r.short, 34).padEnd(34)} ${r.group}`, width);
+    return { item: true, current, text: current ? selected(text.padEnd(width)) : `${text.slice(0, 37)}${hint(text.slice(37))}` };
+  });
+  return [...head, ...windowed(entries, room, width, hint), ...foot];
+}
+
 function menuLines(state, { rows, width }, colors) {
   const { hint, selected, warn, rule } = colors;
   const line = rule('─'.repeat(width));
-  const { names, step, cursor } = state.menu;
+  const { names, step, cursor, kind } = state.menu;
   const what = names.length === 1 ? names[0] : count(names.length);
-  const lines = [header(`${step === 'category' ? 'Move' : 'Add to'} · ${what}`, width, colors), line];
+  const lines = [header(`${step === 'name' ? `New ${nameFor(kind)}` : MENU_TITLES[step] || 'Actions'} · ${what}`, width, colors), line];
   if (names.length > 1) lines.push(...wrap(names.join(', '), width - 1, 2).map((l) => hint(` ${l}`)), '');
   const footer = [line, state.message ? ` ${warn(fit(state.message, width - 1))}` : keyLine(MENU_HINTS[step], width, colors)];
   const room = Math.max(1, rows - lines.length - footer.length);
   if (step === 'name') {
-    lines.push(fit(' Name of the new collection:', width), ` › ${fit(`${state.menu.text}▏`, width - 3)}`);
+    lines.push(fit(kind === 'category' ? ' Name of the new category (it will hold these items):' : ' Name of the new collection (letters, digits, hyphens):', width), ` › ${fit(`${state.menu.text}▏`, width - 3)}`);
   } else if (step === 'confirm') {
     lines.push(...wrap(`This removes the last of ${state.menu.collection}. Delete the collection?`, width - 1, 2).map((l) => ` ${l}`));
     if (state.menu.replaces) lines.push(...wrap('The built-in collection of that name comes back.', width - 1, 2).map((l) => ` ${l}`));
   } else {
     const entries = menuEntries(state).map((entry, index) => {
       const current = index === cursor;
-      const start = `${current ? '›' : ' '} ${entry.label.padEnd(36)}`;
+      const start = `${current ? '›' : ' '} ${index < 9 ? `${index + 1}.` : '  '} ${entry.label.padEnd(32)}`;
       const row = fit(`${start}${entry.note ? `  ${entry.note}` : ''}`, width);
       const text = current ? selected(row.padEnd(width))
         : row.length > start.length ? `${row.slice(0, start.length)}${hint(row.slice(start.length))}` : row;
@@ -664,6 +929,12 @@ export function render(state, { columns = 80, rows = 24, target = '', colors: gi
     lines = sheetLines(state, { rows, width, target }, colors);
   } else if (state.view === 'menu') {
     lines = menuLines(state, { rows, width }, colors);
+  } else if (state.view === 'task') {
+    lines = taskScreen(state, { rows, width }, colors);
+  } else if (state.view === 'output') {
+    lines = outputScreen(state, { rows, width }, colors);
+  } else if (state.view === 'commands') {
+    lines = commandsScreen(state, { rows, width }, colors);
   } else if (state.view === 'help') {
     lines = helpScreen({ rows, width, scroll: state.scroll }, colors);
   } else if (state.view === 'preview') {
@@ -693,7 +964,7 @@ function previewOf(item) {
 }
 
 /** Runs the palette on the alternate screen and resolves with what the user chose. */
-export function openPalette({ library, installed, outdated, presets, target, organize, copy, reload, fetchSource }) {
+export function openPalette({ library, installed, outdated, presets, target, organize, copy, reload, fetchSource, act = async () => ({ lines: [] }) }) {
   const driver = fetchDriver(fetchSource);
   // Copies, saves or fetches what was asked for and stays open. A refused change is shown, not thrown.
   const apply = async (asked) => {
@@ -701,6 +972,12 @@ export function openPalette({ library, installed, outdated, presets, target, org
     if (effect.type === 'fetch') {
       const page = await driver.perform(asked.fetch);
       return { ...asked, fetch: page, effect: null };
+    }
+    if (effect.type === 'run') {
+      if (effect.exit) return { ...asked, effect: null, done: { action: 'run', args: effect.args } };
+      const result = await act(effect);
+      const text = result.error ? [result.error] : result.lines.length ? result.lines : ['Done.'];
+      return { ...refresh(asked, reload(), ''), view: 'output', output: { title: effect.title || 'Result', lines: text, scroll: 0 } };
     }
     try {
       if (effect.type === 'fetched') {

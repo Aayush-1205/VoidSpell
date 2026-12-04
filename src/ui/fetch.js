@@ -21,6 +21,49 @@ function openPage(data, extra = {}) {
 const selected = (page) => page.data.skills.filter((skill) => page.ids.includes(skill.id));
 const nameOf = (page, skill) => page.resolved[skill.id]?.as || skill.name;
 
+/** The category every chosen skill was suggested for, if they agree. */
+function suggestedPlan(page) {
+  const ids = new Set(selected(page).map((skill) => page.data.suggested?.[skill.id] || null));
+  const [only] = [...ids];
+  const found = ids.size === 1 && only ? page.data.categories.find((c) => c.id === only) : null;
+  return { category: found ? { ...found, suggested: true } : null, collection: null };
+}
+
+/** The screen that asks for name, category and collection before a skill is saved to the library. */
+const toSetup = (page) => ({ ...page, step: 'setup', plan: page.plan || suggestedPlan(page), text: '' });
+
+const categoryChoices = (page) => [
+  ...page.data.categories.filter((c) => c.id !== 'uncategorized').map((c) => ({ label: c.title, value: { id: c.id, title: c.title } })),
+  { label: 'New category…', create: true }, { label: 'No category (Uncategorized)', none: true },
+];
+const collectionChoices = (page) => [
+  ...(page.data.collections || []).map((c) => ({ label: c.name, note: c.home === 'builtin' ? 'built-in, saved as your copy' : 'yours', value: { name: c.name } })),
+  { label: 'New collection…', create: true }, { label: 'No collection', none: true },
+];
+
+/** Adds one typed character. Names use letters, digits and hyphens; a category title is free text. */
+function typing(page, name, text, key, loose) {
+  if (name === 'backspace') return { ...page, text: page.text.slice(0, -1) };
+  if (!text || text.length !== 1 || key?.ctrl || key?.meta || text < ' ') return page;
+  if (loose) return { ...page, text: `${page.text}${text}`.replace(/^\s+/, '').slice(0, 40) };
+  const letter = text === ' ' ? '-' : text.toLowerCase();
+  if (!/^[a-z0-9-]$/.test(letter)) return { ...page, message: 'Use letters, digits and hyphens.' };
+  return { ...page, text: `${page.text}${letter}`.replace(/^-+/, '').slice(0, 64) };
+}
+
+/** A numbered list step: arrows and enter, or a digit for the first nine. */
+function pickFrom(page, name, text, choices, choose, back) {
+  const move = (n) => ({ ...page, cursor: clamp(page.cursor + n, choices.length - 1) });
+  if (name === 'up') return move(-1);
+  if (name === 'down') return move(1);
+  if (name === 'pageup') return move(-10);
+  if (name === 'pagedown') return move(10);
+  if (BACK.includes(name)) return back(page);
+  const quick = /^[1-9]$/.test(text || '') ? Number(text) - 1 : -1;
+  if (name === 'return') return choose(choices[page.cursor]);
+  return quick >= 0 && quick < choices.length ? choose(choices[quick]) : page;
+}
+
 /** Goes through what still needs an answer before saving, then asks to save. */
 function resolveNext(page, destination) {
   const used = new Set();
@@ -34,7 +77,7 @@ function resolveNext(page, destination) {
   }
   return {
     ...page, step: 'preview', pending: destination,
-    effect: { type: 'save', destination, ids: page.ids, resolved: page.resolved },
+    effect: { type: 'save', destination, ids: page.ids, resolved: page.resolved, plan: destination === 'library' ? page.plan : null },
   };
 }
 
@@ -79,8 +122,9 @@ const STEPS = {
   },
   preview(page, name, text) {
     const { data } = page;
-    if (name === 'return') return startSave(page, page.destination);
-    if (text === '1') return startSave(page, page.destination === 'library' ? 'project' : 'library');
+    const go = (destination) => (destination === 'library' && data.indexed ? toSetup({ ...page, destination }) : startSave(page, destination));
+    if (name === 'return') return go(page.destination);
+    if (text === '1') return page.destination === 'library' ? startSave(page, 'project') : go('library');
     if (text === '2') return readFiles(page, page.ids[page.cursor]);
     if (text === '3' && data.canSwitch) return { ...page, effect: { type: 'switch' } };
     if (text === '4' && data.skills.length > 1) return { ...page, step: 'choose', cursor: 0, ticked: page.ids };
@@ -119,6 +163,57 @@ const STEPS = {
     const letter = text === ' ' ? '-' : text.toLowerCase();
     if (!/^[a-z0-9-]$/.test(letter)) return { ...page, message: 'Use letters, digits and hyphens.' };
     return { ...page, text: `${page.text}${letter}`.replace(/^-+/, '').slice(0, 64) };
+  },
+  setup(page, name, text) {
+    const picks = selected(page);
+    if (name === 'return') return startSave(page, 'library');
+    if (text === '1' && picks.length === 1) return { ...page, step: 'setup-name', target: picks[0].id, text: '' };
+    if (text === '2') return { ...page, step: 'setup-category', cursor: 0 };
+    if (text === '3') return { ...page, step: 'setup-collection', cursor: 0 };
+    return BACK.includes(name) ? { ...page, step: 'preview' } : page;
+  },
+  'setup-name'(page, name, text, key) {
+    if (name === 'escape' || name === 'left') return { ...page, step: 'setup' };
+    if (name === 'return') {
+      const typed = page.text.replace(/-+$/, '');
+      if (!isSafeName(typed)) return { ...page, message: 'Type a name using letters, digits and hyphens.' };
+      const exists = page.data.taken[typed] && typed !== nameOf(page, selected(page)[0]);
+      if (exists) return { ...page, message: `"${typed}" is already used in your library.` };
+      return { ...page, step: 'setup', resolved: { ...page.resolved, [page.target]: { as: typed } } };
+    }
+    return typing(page, name, text, key, false);
+  },
+  'setup-category'(page, name, text) {
+    return pickFrom(page, name, text, categoryChoices(page), (choice) => {
+      if (choice.create) return { ...page, step: 'setup-category-new', text: '' };
+      return { ...page, step: 'setup', plan: { ...page.plan, category: choice.none ? null : choice.value } };
+    }, (p) => ({ ...p, step: 'setup' }));
+  },
+  'setup-category-new'(page, name, text, key) {
+    if (name === 'escape' || name === 'left') return { ...page, step: 'setup-category', cursor: 0 };
+    if (name === 'return') {
+      const title = page.text.trim();
+      if (!title) return { ...page, message: 'Type a name for the category.' };
+      if (page.data.categories.some((c) => c.title.toLowerCase() === title.toLowerCase())) return { ...page, message: `"${title}" already exists. Pick it from the list.` };
+      return { ...page, step: 'setup', plan: { ...page.plan, category: { create: title, title } } };
+    }
+    return typing(page, name, text, key, true);
+  },
+  'setup-collection'(page, name, text) {
+    return pickFrom(page, name, text, collectionChoices(page), (choice) => {
+      if (choice.create) return { ...page, step: 'setup-collection-new', text: '' };
+      return { ...page, step: 'setup', plan: { ...page.plan, collection: choice.none ? null : choice.value } };
+    }, (p) => ({ ...p, step: 'setup' }));
+  },
+  'setup-collection-new'(page, name, text, key) {
+    if (name === 'escape' || name === 'left') return { ...page, step: 'setup-collection', cursor: 0 };
+    if (name === 'return') {
+      const typed = page.text.replace(/-+$/, '');
+      if (!isSafeName(typed)) return { ...page, message: 'Type a name using letters, digits and hyphens.' };
+      if ((page.data.collections || []).some((c) => c.name === typed)) return { ...page, message: `"${typed}" already exists. Pick it from the list.` };
+      return { ...page, step: 'setup', plan: { ...page.plan, collection: { create: typed, name: typed } } };
+    }
+    return typing(page, name, text, key, false);
   },
   files(page, name) {
     const { lines } = page.files[page.file];
@@ -187,7 +282,7 @@ export function fetchDriver(open) {
     },
     async category(page, { names, category }) {
       const title = session.setCategory(names, category);
-      return { ...page, step: 'done', message: `Moved to ${title}.` };
+      return { ...page, step: 'done', message: `Moved to ${title}.`, plan: { ...page.plan, category: { id: category, title } } };
     },
   };
   return {
@@ -222,7 +317,9 @@ function title(page) {
   }
   return {
     loading: 'Fetch', error: 'Could not fetch', choose: 'Choose skills', confirm: 'This has scripts',
-    clash: 'Name already used', rename: 'New name', category: 'Move to category',
+    clash: 'Name already used', rename: 'New name', category: 'Move to category', setup: 'Before saving',
+    'setup-name': 'Name', 'setup-category': 'Category', 'setup-category-new': 'New category',
+    'setup-collection': 'Collection', 'setup-collection-new': 'New collection',
   }[page.step] || 'Fetch';
 }
 
@@ -324,6 +421,35 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
       keys: [['enter save', 0], ['esc back', 0]],
     };
   }
+  if (step === 'setup') {
+    const picks = selected(page);
+    const { plan } = page;
+    const category = !plan.category ? 'none yet'
+      : plan.category.create ? `${plan.category.title} (new)` : `${plan.category.title}${plan.category.suggested ? ' (suggested)' : ''}`;
+    const collection = !plan.collection ? 'none' : plan.collection.create ? `${plan.collection.name} (new)` : plan.collection.name;
+    const lines = [
+      ...field('Name', picks.length === 1 ? nameOf(page, picks[0]) : count(picks.length, 'skill')),
+      ...field('Category', category, 2, plan.category ? (t) => t : warn),
+      ...field('Collection', collection),
+      '',
+      ...(plan.category ? [] : wrap('Without a category this skill is listed under Uncategorized. Press 2 to choose one.', width - 2, 2).map((l) => ` ${warn(l)}`)),
+      ...wrap('A collection is a set you can add to any project in one step.', width - 2, 2).map((l) => ` ${hint(l)}`),
+    ];
+    return {
+      lines,
+      keys: [picks.length === 1 && ['1 rename', 1], ['2 category', 0], ['3 collection', 1]],
+      more: [['enter save to my library', 0], ['esc back', 0]],
+    };
+  }
+  if (step === 'setup-category' || step === 'setup-collection') {
+    const choices = step === 'setup-category' ? categoryChoices(page) : collectionChoices(page);
+    const rows = choices.map((c, i) => ` ${i < 9 ? `${i + 1}.` : '  '} ${c.label}${c.note ? `  ${c.note}` : ''}`);
+    return { lines: list(rows, cursor), keys: [['↑↓ move', 1], ['1-9 quick pick', 2]], more: [['enter choose', 0], ['esc back', 0]] };
+  }
+  if (step === 'setup-name' || step === 'setup-category-new' || step === 'setup-collection-new') {
+    const prompt = { 'setup-name': 'Save this skill as (letters, digits, hyphens):', 'setup-category-new': 'Name of the new category:', 'setup-collection-new': 'Name of the new collection (letters, digits, hyphens):' }[step];
+    return { lines: [fit(prompt, width), `› ${fit(`${page.text}▏`, width - 2)}`], keys: [['enter use this name', 0], ['esc back', 0]] };
+  }
   if (step === 'files') {
     const file = page.files[page.file];
     const shown = file.lines.slice(page.scroll, page.scroll + Math.max(1, room - 1));
@@ -341,10 +467,16 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
     const row = fit(` ${kept ? '!' : '✔'} ${fit(s.name, nameWidth).padEnd(nameWidth)}  ${OUTCOME[s.status]}`, width);
     return (kept ? warn : ok)(row);
   });
+  const summary = page.savedTo === 'library' && page.plan ? [
+    '',
+    ...(page.plan.category ? [hint(fit(` Category    ${page.plan.category.title}`, width))]
+      : data.indexed ? [warn(fit(' ! No category: listed under Uncategorized. Press 2 to choose one.', width))] : []),
+    ...(page.plan.collection ? [hint(fit(` Collection  ${page.plan.collection.name}`, width))] : []),
+  ] : [];
   const hintRows = page.savedTo === 'library' && !page.added && !data.builtin
     ? ['', hint(fit(` Later, in any project: voidspell add ${page.saved.map((s) => s.name).join(' ')}`, width))] : [];
   return {
-    lines: [...rows.slice(0, Math.max(1, room - hintRows.length)), ...hintRows],
+    lines: [...rows.slice(0, Math.max(1, room - hintRows.length - summary.length)), ...summary, ...hintRows],
     keys: [canAdd(page) && ['1 add to this project', 0], canMove(page) && ['2 change category', 1]],
     more: [['enter done', 0]],
   };

@@ -44,14 +44,35 @@ export const roles = (colors) => ({
   brand: colors.accent, rule: colors.accent, key: colors.bold, ok: colors.accent, warn: colors.bold, tab: colors.bold, ...colors,
 });
 
-/** The title line every screen starts with: where you are on the left, context on the right. */
+const TAGLINE = 'agent skills from your terminal';
+
+/** The title line of every screen except the home one: where you are on the left, context on the right. */
 export function header(title, width, colors, aside = '') {
   const { brand, hint, bold } = roles(colors);
-  const name = ' VoidSpell';
+  const name = ' ✦ VoidSpell';
   const left = title ? `${fit(title, Math.max(1, width - name.length - 5))}` : '';
   const used = name.length + (left ? left.length + 5 : 0);
   const right = aside && width - used >= 12 ? fit(aside, width - used - 3) : '';
   return `${brand(name)}${left ? `  ${hint('›')}  ${bold(left)}` : ''}${right ? `${' '.repeat(width - used - right.length)}${hint(right)}` : ''}`;
+}
+
+/**
+ * The top of the home screen: the name set into a rule, with what the tool is and the project below.
+ * Short or narrow windows get a single line instead.
+ */
+export function homeHeader(width, rows, colors, aside = '') {
+  const { brand, hint } = roles(colors);
+  // A line of text with the project note pushed to the right edge, when it fits.
+  const withNote = (text, note, before = 0) => {
+    const room = width - before - [...text].length - 2;
+    return note && room >= note.length + 2 ? `${hint(text)}${' '.repeat(room - note.length)}${hint(note)}` : hint(text);
+  };
+  if (rows < 22 || width < 44) {
+    const text = ` ✦ VoidSpell${width >= 76 ? `   ${TAGLINE}` : ''}`;
+    return [brand(text.slice(0, 12)) + withNote(text.slice(12), aside, 12)];
+  }
+  const title = '──── ✦ VoidSpell ';
+  return [brand(title + '─'.repeat(Math.max(0, width - title.length))), withNote(` ${TAGLINE}`, aside)];
 }
 
 /**

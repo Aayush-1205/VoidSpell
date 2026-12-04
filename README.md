@@ -40,7 +40,7 @@ voidspell
 
 | Feature | What it does |
 | ------- | ------------ |
-| **Built-in library** | 41 skills, a reference doc and 4 collections, ready after install |
+| **Built-in library** | 35 skills, a reference doc and 4 collections, ready after install |
 | **Command palette** | Browse, search, preview and copy from the terminal |
 | **Agent guide** | Writes an index in your project saying when to use each copied skill |
 | **Related skills** | Suggests what goes with your choice; adds it only if you say so |
@@ -85,7 +85,7 @@ voidspell add debugging api-design
 Or apply a ready-made collection:
 
 ```powershell
-voidspell preset apply node-api
+voidspell collection apply node-api
 ```
 
 Your project now has:
@@ -103,7 +103,7 @@ Point your agent at `.agent/ARCHITECTURE.md`, for example from its rules file. I
 Later, see whether your copies are current, and update them:
 
 ```powershell
-voidspell status
+voidspell update --check
 ```
 
 ```powershell
@@ -129,26 +129,27 @@ Before a task, read .agent/ARCHITECTURE.md and use the skill it points to.
  VoidSpell                                                                 Project: my-project
  [Library]  Favorites  My items  Collections  Installed
  › ▏Search, or paste a link
- All  ·  42 items in 7 categories
+ All  ·  36 items in 8 categories
 ──────────────────────────────────────────────────────────────────────────────────────────────
- Discovery, planning and execution  5     │ requirements-discovery
+ Discovery, planning and execution  6     │ requirements-discovery
 ›   requirements-discovery                │ Discovery, planning and execution
     task-planning                         │
     plan-execution                        │ Use it for
-    agent-coordination                    │ The request is vague, an idea needs shaping, or a
-    session-memory                        │ spec or PRD is needed
-                                          │
- Code quality  7                          │ Not for
-    coding-standards                      │ Requests that are already clear
-    review-toolkit                        │
-    debugging                             │ Goes well with
-    test-strategy                         │ task-planning, architecture-and-docs
-   ↓ 33 more                              │
+    source-grounding                      │ The request is vague, a decision hinges on
+    subagent-delegation                   │ unstated intent, or a multi-file change
+                                          │ needs a written spec
+ Code review  1                           │ Not for
+    review-code                           │ Requests that are already clear
+ Architecture, backend and operations  5  │
+    architecture-and-docs                 │ Goes well with
+   ↓ 29 more                              │ task-planning, architecture-and-docs
 ──────────────────────────────────────────────────────────────────────────────────────────────
  enter copy   space select   ctrl+a organize   tab category   ? help   esc quit
 ```
 
 In a wide window the list is on the left and everything about the highlighted skill is on the right. In a narrow one, the details sit under the list. Press `?` for all keys.
+
+Press `/` for the list of every command. Choosing one does it right there: it asks which item, which collection or what name, asks you to confirm anything that deletes, runs it, and shows what happened.
 
 | Key | Does |
 | --- | ---- |
@@ -159,8 +160,12 @@ In a wide window the list is on the left and everything about the highlighted sk
 | `←` | Back to all categories |
 | `Shift+Tab` | Next view: Library, Favorites, My items, Collections, Installed |
 | `→` | Preview |
-| `Enter` | Review, then copy or apply |
-| `Ctrl+A` | Add to Favorites, a collection or another category |
+| `Enter` | Review, then add to this project (or apply a collection) |
+| `Ctrl+A` | Actions menu: put in a category, add to a collection, favorite |
+| `Ctrl+G` | Put the highlighted or selected items in a category, or make a new one |
+| `Ctrl+L` | Add them to a collection, or make a new one |
+| `Ctrl+F` | Add to or remove from favorites |
+| `/` | List every command with what it does; `Enter` uses it or shows how to run it |
 | `1` to `4` | Choices on the review, result and fetch screens; each screen shows what they do |
 | `Esc` | One step back: clear the search, leave the category, then quit |
 | `?` | Show all keys |
@@ -193,14 +198,15 @@ In the list, `●` marks selected items, `✓` items already in this project and
 
 ### Organizing
 
-Select items, or just highlight one, and press `Ctrl+A`:
+Select items, or just highlight one, then use a shortcut. `Ctrl+A` opens an actions menu with numbered choices; the others jump straight to one:
 
-| Choice | Does |
-| ------ | ---- |
-| Favorites | Adds or removes them; see them in the Favorites view |
-| A collection | Adds them, or removes them if all are already in it |
-| New collection | Asks for a name and creates it |
-| Change category | Moves them to another category |
+| Shortcut | Does |
+| -------- | ---- |
+| `Ctrl+G` | Put in a category: pick one (the best match is marked suggested), or choose New category |
+| `Ctrl+L` | Add to a collection, or remove if all are already in it; New collection asks for a name |
+| `Ctrl+F` | Add to or remove from favorites |
+
+Items with no category are listed first and show a note on the right, so they are easy to sort. In any menu, `1` to `9` pick that numbered choice.
 
 Changes are saved at once to your vault, so built-in files never change.
 
@@ -208,9 +214,10 @@ Changes are saved at once to your vault, so built-in files never change.
 
 | Category | Covers, for example |
 | -------- | ------------------- |
-| Discovery, planning and execution | Requirements, task plans, carrying them out, working with several agents |
-| Code quality | Standards, review, debugging, testing, verification, performance, security |
-| Architecture, backend and operations | Architecture and docs, APIs, servers, databases, deployment, Git, terminals |
+| Discovery, planning and execution | Requirements, task plans, carrying them out, docs grounding, subagents, context |
+| Code review | Detailed review of a diff, pull request or codebase, and answering feedback |
+| Architecture, backend and operations | Architecture and docs, APIs, servers, databases, deployment |
+| Git and terminal | Commits, branches, worktrees, releases, Bash and PowerShell |
 | Web UI and design | Art direction, frontend design, UI engineering, shadcn/ui, React Icons |
 | Animation (GSAP) | Tweens, timelines, ScrollTrigger, plugins, React and other frameworks |
 | Platforms and products | New apps, mobile, games, translation, search visibility |
@@ -219,7 +226,7 @@ Changes are saved at once to your vault, so built-in files never change.
 See all of them, or one in detail:
 
 ```powershell
-voidspell list
+voidspell search
 ```
 
 ```powershell
@@ -240,11 +247,11 @@ A collection copies a set of skills and docs in one step, and can list packages 
 | `gsap-animation` | GSAP core, timelines, ScrollTrigger, React, performance; optional setup |
 
 ```powershell
-voidspell preset apply shadcn-icons
+voidspell collection apply shadcn-icons
 ```
 
 ```powershell
-voidspell preset apply shadcn-icons --setup
+voidspell collection apply shadcn-icons --setup
 ```
 
 - Without `--setup`, nothing is installed; the commands are only shown.
@@ -255,11 +262,11 @@ voidspell preset apply shadcn-icons --setup
 Make your own, then add to it:
 
 ```powershell
-voidspell preset create my-stack --items shadcn,react-icons --npm react-icons --shadcn button,card
+voidspell collection new my-stack --items shadcn,react-icons --npm react-icons --shadcn button,card
 ```
 
 ```powershell
-voidspell preset add my-stack debugging
+voidspell collection add my-stack debugging
 ```
 
 Changing a built-in collection saves your own copy under the same name. That copy is used from then on, even after updates.
@@ -277,13 +284,13 @@ voidspell create my-table-rules --category web-ui --tags react,ui
 Import something you already have:
 
 ```powershell
-voidspell import D:\notes\style-guide.md --doc
+voidspell create style-guide --from D:\notes\style-guide.md --doc
 ```
 
 Save a copy you improved inside a project, so other projects can use it:
 
 ```powershell
-voidspell save my-table-rules
+voidspell create my-table-rules --from-project
 ```
 
 - `import` takes a folder with `SKILL.md`, or one Markdown file. A plain file becomes a skill, or a doc with `--doc`.
@@ -303,6 +310,8 @@ voidspell search table tag:react source:mine
 | `source:` | `builtin`, `mine`, `fetched` |
 | `type:` | `skill`, `doc` |
 | `is:` | `favorite`, `installed`, `outdated` |
+| `group:` | A category group, such as `design` or `tools` |
+| `collection:` | A collection (preset) name |
 | `needs:` | `python`, `bash`, `node` |
 
 The same text works in the palette's search box.
@@ -333,14 +342,15 @@ You see what it is before anything is saved:
 
 | Key | Does |
 | --- | ---- |
-| `Enter` | Save to your library, ready for every project |
+| `Enter` | Go on to name, category and collection, then save to your library (with `--here`, save to this project at once) |
 | `1` | Save to this project only (with `--here` the two are swapped) |
 | `2` | Read the files; `Tab` moves to the next one |
 | `3` | Switch between `SKILL.md` only and the whole folder |
 | `4` | Pick from all the skills in the same source; skills it mentions are marked |
 | `Esc` | Back, or cancel without saving |
 
-- After saving, `1` adds the skill to this project and `2` changes its category. No other questions are asked.
+- Before a skill is saved to your library, one screen asks for its name (`1`), category (`2`) and collection (`3`). Each lets you pick an existing one or make a new one. The best category match is suggested. Without a category the skill is listed under Uncategorized, and the screen says so. `Enter` saves.
+- After saving, `1` adds the skill to this project and `2` changes its category.
 - If `SKILL.md` names other files, its whole folder is taken, so the skill is complete.
 - A skill with scripts needs `1` to confirm. A name you already use offers `1` replace or `2` another name.
 - In the palette, paste the link into the search box and press `Enter`.
@@ -355,7 +365,7 @@ voidspell fetch "npx skills add owner/repo --skill skill-name" --here
 
 - A pasted command is only read for its source and skill names. **It is never run**, and no script in a fetched skill is run.
 - For scripts and other automation, `--yes` saves without screens. A `SKILL.md` link then takes that one file; add `--folder` for its folder.
-- `voidspell upstream check` looks for newer versions of what you fetched.
+- `voidspell fetch --check` looks for newer versions of what you fetched.
 
 ### Private repositories
 
@@ -365,59 +375,27 @@ Folder and repository downloads use Git, so they need a Git login that works wit
 
 Run `voidspell help` to see every command and option.
 
-### Use skills in a project
+### Find and use skills
 
 | Command | Does |
 | ------- | ---- |
 | `voidspell` | Open the command palette |
-| `voidspell list [--category <c>]` | List skills and docs |
-| `voidspell search <words and filters>` | Find items |
-| `voidspell show <name>` | Details and related items |
-| `voidspell add <name...>` | Copy here (also `--category <c>` or `--all`) |
-| `voidspell status` | Copies here: current, outdated or edited |
-| `voidspell update [name...]` | Bring copies up to date |
-| `voidspell remove <name...>` | Remove copies |
-| `voidspell guide` | Rewrite the guide file |
+| `voidspell search [words] [filters]` | Find skills and docs |
+| `voidspell show <name>` | Read about one item |
+| `voidspell add <name...> [--category <c>] [--all]` | Copy into this project |
+| `voidspell update [name...] [--check]` | Bring project copies up to date |
+| `voidspell remove <name...>` | Remove copies from this project |
 
 ### Your own skills and docs
 
 | Command | Does |
 | ------- | ---- |
-| `voidspell create <name> [--doc]` | New skill or doc from a template |
-| `voidspell import <folder or .md> [--doc]` | Add one you already have |
-| `voidspell save <name>` | Save a project copy back to your vault |
-| `voidspell fork <name>` | Make your own copy of a built-in item |
-| `voidspell edit <name>` | Open in the editor set in `VISUAL` or `EDITOR` |
-| `voidspell tag <name> +ui -old` | Add or remove tags |
-| `voidspell favorite <name> [--off]` | Show first in lists |
+| `voidspell create <name> [--doc] [--from <path>] [--from-project]` | Make or import one |
+| `voidspell fork <name>` | Copy a built-in item to edit |
+| `voidspell edit <name>` | Open in your editor |
+| `voidspell label <name> [+tag -tag] [--category <c>] [--favorite\|--off] [--suggest]` | Set category, tags, favorite |
 | `voidspell category list\|add\|rename\|remove` | Manage categories |
-| `voidspell index [name]` | Edit an entry or rebuild the index |
 | `voidspell delete <name>` | Delete from your vault |
-
-### Collections
-
-| Command | Does |
-| ------- | ---- |
-| `voidspell preset list` | Ready-made sets |
-| `voidspell preset show <name>` | What a set contains |
-| `voidspell preset apply <name> [--setup]` | Copy a set; `--setup` also installs packages |
-| `voidspell preset create <name> --items a,b` | Make a set (also `--npm`, `--shadcn`, `--title`) |
-| `voidspell preset save <name>` | Make a set from this project |
-| `voidspell preset add <name> <item...>` | Add items to a set |
-| `voidspell preset drop <name> <item...>` | Take items out of a set |
-| `voidspell preset delete <name>` | Delete your set |
-
-### Fetching and checks
-
-| Command | Does |
-| ------- | ---- |
-| `voidspell fetch <source>` | Look at a skill, then save it to your library |
-| `voidspell fetch <source> --here` | Save to this project only |
-| `voidspell upstream check` | Look for newer versions of fetched skills |
-| `voidspell upstream update [skill...]` | Update fetched skills |
-| `voidspell scan` | Find items missing from the index |
-| `voidspell doctor` | Check libraries and required tools |
-| `voidspell setup` | Add name aliases on case-sensitive systems |
 
 ### Common options
 
@@ -427,7 +405,7 @@ Run `voidspell help` to see every command and option.
 | `--dry-run` | Show what would change |
 | `--yes` | Confirm without asking; it does not overwrite your edits |
 | `--force` | Overwrite or remove files you edited |
-| `--json` | Machine-readable output for `list`, `search`, `show`, `status` and presets |
+| `--json` | Machine-readable output for `search`, `show`, `update --check` and collections |
 
 Other questions in the terminal are answered with `1` for yes, or `Enter` for no.
 
@@ -441,7 +419,7 @@ Other questions in the terminal are answered with `1` for yes, or `Enter` for no
 
 ## Safety
 
-- **Your edits are kept.** `add`, `update`, `remove`, `preset apply` and `upstream update` skip copies you changed. `--yes` does not override that; `--force` does.
+- **Your edits are kept.** `add`, `update`, `remove`, `collection apply` and `fetch --update` skip copies you changed. `--yes` does not override that; `--force` does.
 - **Nothing runs on its own.** Copying and fetching never run a skill's scripts. Only collection setup runs commands, after you confirm.
 - **Collections cannot hide commands.** They can name npm packages and shadcn components only.
 - **Writes stay inside your project**, including through links.

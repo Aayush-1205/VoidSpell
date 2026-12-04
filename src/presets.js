@@ -79,6 +79,9 @@ export function setupCommands(preset, cwd) {
   return commands;
 }
 
+/** Preset name to the names of its skills and docs, for the `collection:` filter. */
+export const collectionSets = () => new Map(loadPresets().presets.map((p) => [p.name, new Set([...p.skills, ...p.docs])]));
+
 /** Presets with the fields the palette shows. */
 export const presetRows = (cwd) => loadPresets().presets
   .map((p) => ({ ...p, items: [...p.skills, ...p.docs], commands: setupCommands(p, cwd) }));
@@ -147,7 +150,7 @@ async function apply(name, flags, report) {
   if (!commands.length) return code;
   say(`\nOptional setup:\n${commands.map((c) => `  ${c}`).join('\n')}`);
   if (!flags.setup) {
-    say(`Not run. These install third-party packages. To run them: voidspell preset apply ${preset.name} --setup`);
+    say(`Not run. These install third-party packages. To run them: voidspell collection apply ${preset.name} --setup`);
     return code;
   }
   if (!(await confirm('Run these commands? They download and may execute third-party code.', flags))) return code;
@@ -257,12 +260,12 @@ export async function presetCommand(args, flags, report) {
     const { presets, problems } = loadPresets();
     if (flags.json) { say(JSON.stringify(presets, null, 2)); return 0; }
     for (const p of presets) say(`  ${p.name.padEnd(24)}${p.title}${p.home === 'vault' ? '  (mine)' : ''}`);
-    if (!presets.length) say('No presets yet. Make one with: voidspell preset create <name> --items a,b');
+    if (!presets.length) say('No presets yet. Make one with: voidspell collection new <name> --items a,b');
     problems.forEach((p) => say(`  problem: ${p}`));
     return problems.length ? 1 : 0;
   }
   if (!['show', 'apply', 'create', 'save', 'add', 'drop', 'delete'].includes(verb)) {
-    fail('Use: voidspell preset list | show | apply | create | save | add | drop | delete');
+    fail('Use: voidspell collection list | show | new | apply | add | drop | delete');
   }
   const chosenName = name || (interactive() ? await ask('Preset name: ') : '') || fail('Name the preset.');
   if (verb === 'show') {
@@ -280,7 +283,7 @@ export async function presetCommand(args, flags, report) {
   const deleted = (preset, { restored }) => say(`Deleted preset "${preset}".${restored ? ' The built-in one is available again.' : ''}`);
   if (verb === 'add' || verb === 'drop') {
     const names = rest.flatMap(listOf);
-    if (!names.length) fail(`Name the items: voidspell preset ${verb} ${chosenName} <item...>`);
+    if (!names.length) fail(`Name the items: voidspell collection ${verb} ${chosenName} <item...>`);
     const result = (verb === 'add' ? addToPreset : dropFromPreset)(chosenName, names, flags);
     const { preset } = result;
     if (result.empties) {

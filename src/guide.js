@@ -4,6 +4,7 @@ import {
   docTable, indexTables, library, readMeta, relativeEntry, requirements, summarize, UNCATEGORIZED,
 } from './catalog.js';
 import { helpMarkdown } from './help.js';
+import { loadPresets } from './presets.js';
 import { assertContained, builtinRoot, listFiles, readText, writeFileAtomic } from './util.js';
 
 export const MARKER = '<!-- voidspell:generated -->';
@@ -22,6 +23,48 @@ function closeCalls(installed, all) {
     const named = [...line.matchAll(/`([\w-]+)`/g)].map((m) => m[1]).filter((n) => all.has(n));
     return line.startsWith('|') && named.length >= 2 && named.every((n) => installed.has(n));
   });
+}
+
+/** Category tables under one heading per group, in the library's order. */
+function groupedTables(categories, skills) {
+  const groups = [...new Set(categories.map((c) => c.group || 'Other'))];
+  return groups.map((group) => {
+    const tables = indexTables(categories.filter((c) => (c.group || 'Other') === group), skills, '####');
+    return tables && `### ${group}\n\n${tables}`;
+  }).filter(Boolean).join('\n\n');
+}
+
+function stackTable(skills) {
+  const tags = new Map();
+  for (const skill of skills) for (const tag of skill.tags || []) tags.set(tag, [...(tags.get(tag) || []), skill.name]);
+  const rows = [...tags].sort(([a], [b]) => a.localeCompare(b));
+  if (!rows.length) return '';
+  return ['| Tag | Skills |', '| --- | ------ |', ...rows.map(([tag, names]) => `| \`${tag}\` | ${names.map((n) => `\`${n}\``).join(', ')} |`)].join('\n');
+}
+
+function collectionTable(bundles, lock) {
+  const rows = bundles.map((p) => {
+    const have = p.skills.filter((s) => lock.skills[s]).length;
+    return `| \`${p.name}\` | ${p.title} | ${have} of ${p.skills.length} skills | \`voidspell collection add ${p.name}\` |`;
+  });
+  return ['| Collection | Title | Installed | Command |', '| ---------- | ----- | --------- | ------- |', ...rows].join('\n');
+}
+
+/** The same index as data, so scripts and agents need not parse Markdown. */
+export function indexJson(lock) {
+  const { categories, items } = library();
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  return JSON.stringify({
+    skills: Object.entries(lock.skills).map(([name, entry]) => {
+      const kind = entry.kind || 'skill';
+      const item = items.find((i) => i.name === name && i.kind === kind);
+      return {
+        name, kind, path: `${kind === 'doc' ? 'docs' : 'skills'}/${entry.folder}`,
+        category: item?.category || UNCATEGORIZED.id, group: byId.get(item?.category)?.group || null,
+        useWhen: item?.useWhen || '', notFor: item?.notFor || '', tags: item?.tags || [],
+      };
+    }),
+  }, null, 2);
 }
 
 const folderOf = (target, item) => path.join(item.kind === 'doc' ? target.docs : target.skills, item.folder);
@@ -67,8 +110,12 @@ export function renderGuide(target, lock) {
       '4. When several apply, discovery, planning and debugging skills come first.', '',
       'User instructions and project rule files take precedence over skills. Some skills mention others that are not installed.'].join('\n'),
     `## Installed skills (${installed.length})`,
-    indexTables(groups, installed) || 'No skills are installed.',
+    groupedTables(groups, installed) || 'No skills are installed.',
   ];
+  const stacks = stackTable(installed);
+  if (stacks) parts.push('## By stack', 'Skills whose tags name a stack or language.', stacks);
+  const bundles = loadPresets().presets.filter((p) => p.skills.some((s) => names.has(s)));
+  if (bundles.length) parts.push('## Collections', collectionTable(bundles, lock));
   if (docs.length) parts.push('## Reference docs', 'Read the doc that matches the task.', docTable(docs));
   if (calls.length) parts.push('## Close calls', ['| If the task is | Use | Instead of |', '| -------------- | --- | ---------- |', ...calls].join('\n'));
   if (suggested.size) {
@@ -86,6 +133,8 @@ export function writeGuide(target, lock) {
   if (!file) return { file: null, note: 'ARCHITECTURE.md and SKILLS.md both exist and were not made by VoidSpell, so no guide was written.' };
   assertContained(target.root, file);
   writeFileAtomic(file, renderGuide(target, lock));
+  writeFileAtomic(path.join(target.base, 'skills.index.json'), `${indexJson(lock)}
+`);
   const note = file.endsWith('SKILLS.md') ? 'Your ARCHITECTURE.md was left alone; the guide is in SKILLS.md.' : null;
   return { file, note };
 }

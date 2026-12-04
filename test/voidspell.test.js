@@ -40,8 +40,8 @@ test('list, search and show, in any letter case', () => {
   assert.match(ok('Search', 'flaky'), /debugging/);
   assert.match(ok('show', 'React-Best-Practices'), /Needs: +python/);
   assert.equal(cli('show', 'nothing-like-this').code, 1);
-  assert.match(ok('help'), /voidspell preset apply/);
-  assert.match(ok(), /Use skills in a project/, 'no terminal: prints help');
+  assert.match(ok('help'), /voidspell collection apply/);
+  assert.match(ok(), /FIND AND USE SKILLS/, 'no terminal: prints help');
   assert.match(ok('doctor'), /Library is healthy/);
 });
 

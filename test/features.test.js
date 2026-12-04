@@ -6,6 +6,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { setupCommands, validatePreset } from '../src/presets.js';
 import { parseQuery, search } from '../src/query.js';
+import { suggestCategory } from '../src/suggest.js';
+import { COMMANDS } from '../src/help.js';
 import { copiedState, createState, menuEntries, reduce, refresh, render, VIEWS, visible } from '../src/ui/palette.js';
 import { SELECTION, SHADES, theme, usesWinpty } from '../src/ui/theme.js';
 import { exists, read, repo, sandbox, write } from './helpers.js';
@@ -101,6 +103,101 @@ test('tags, favorites and categories never change built-in files', () => {
   assert.match(ok('category', 'list'), /my-stuff +Mine +\(1\)/);
   ok('category', 'remove', 'my-stuff');
   assert.match(ok('show', 'git-workflow'), /Category: +Backend/);
+});
+
+test('renamed categories keep their items, and ordered categories come first', () => {
+  const { library, cli, ok } = world();
+  const file = path.join(library, 'catalog.json');
+  const catalog = JSON.parse(read(file));
+  catalog.categories = [
+    { id: 'backend', title: 'Backend' }, { id: 'quality', title: 'Code quality' },
+    { id: 'web-ui', title: 'Web UI', order: 2 }, { id: 'review', title: 'Code review', order: 1 },
+  ];
+  catalog.renames = { quality: 'review', old: 'quality' };
+  write(library, 'catalog.json', catalog);
+  assert.match(ok('show', 'debugging'), /Category: +Code review/);
+  assert.match(ok('category', 'list'), /review +Code review +\(2\)/);
+  assert.ok(ok('category', 'list').indexOf('review') < ok('category', 'list').indexOf('web-ui'));
+  assert.equal(cli('list').code, 0);
+});
+
+function setCatalog(library, change) {
+  const file = path.join(library, 'catalog.json');
+  const catalog = JSON.parse(read(file));
+  change(catalog);
+  write(library, 'catalog.json', catalog);
+}
+
+test('a category is suggested from keywords, and only a clear match is confident', () => {
+  const categories = [
+    { id: 'git', title: 'Git', keywords: ['git', 'commit', 'branch'] },
+    { id: 'api', title: 'API design', keywords: ['api', 'endpoint'] },
+  ];
+  const clear = suggestCategory({ name: 'git-helper', useWhen: 'Write a commit on a branch' }, categories);
+  assert.equal(clear.category.id, 'git');
+  assert.equal(clear.confident, true);
+  const weak = suggestCategory({ name: 'thing', useWhen: 'Mentions a commit once' }, categories);
+  assert.equal(weak.category.id, 'git');
+  assert.equal(weak.confident, false);
+  assert.equal(suggestCategory({ name: 'cooking', useWhen: 'Bake bread' }, categories), null);
+});
+
+test('categorize shows suggestions and applies the confident ones only with --yes', () => {
+  const { library, ok } = world();
+  setCatalog(library, (c) => { c.categories.find((x) => x.id === 'web-ui').keywords = ['react', 'forms']; });
+  write(library, 'skills/react-forms/SKILL.md', '---\nname: react-forms\ndescription: React forms.\n---\n\n# Forms\n');
+  assert.match(ok('categorize'), /react-forms +uncategorized +-> web-ui/);
+  assert.match(ok('show', 'react-forms'), /Uncategorized/);
+  ok('categorize', '--builtin', '--yes');
+  assert.match(ok('show', 'react-forms'), /Category: +Web UI/);
+});
+
+test('group: and collection: filters', () => {
+  const { library, ok } = world();
+  setCatalog(library, (c) => {
+    c.categories.find((x) => x.id === 'web-ui').group = 'Design';
+    c.categories.find((x) => x.id === 'quality').group = 'Quality';
+  });
+  assert.deepEqual(names(ok('search', 'group:design', '--json')).sort(), ['react-best-practices', 'react-icons']);
+  assert.deepEqual(names(ok('search', 'collection:react-ui', '--json')).sort(), ['react-best-practices', 'react-icons']);
+  assert.deepEqual(names(ok('list', '--group', 'quality', '--json')).sort(), ['debugging', 'test-strategy']);
+});
+
+test('doctor checks categories, use-when text and links', () => {
+  const { library, cli, ok } = world();
+  setCatalog(library, (c) => { c.skills.find((x) => x.name === 'debugging').category = 'nowhere'; });
+  const bad = cli('doctor');
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /debugging uses an unknown category "nowhere"/);
+  setCatalog(library, (c) => {
+    c.skills.find((x) => x.name === 'debugging').category = 'quality';
+    c.skills.find((x) => x.name === 'test-strategy').useWhen = '';
+  });
+  assert.match(cli('doctor').out, /test-strategy has no "use when" text/);
+  setCatalog(library, (c) => { c.skills.find((x) => x.name === 'test-strategy').useWhen = 'Writing tests'; });
+  write(library, 'skills/debugging/triage.md', 'See [the guide](missing.md) and [web](https://example.com).\n');
+  assert.match(ok('doctor'), /debugging\/triage\.md links to missing files: missing\.md/);
+});
+
+test('the project guide groups skills, lists stacks and collections, and writes a JSON index', () => {
+  const { library, project, ok } = world();
+  setCatalog(library, (c) => { c.categories.find((x) => x.id === 'web-ui').group = 'Design'; });
+  ok('add', 'react-best-practices');
+  const guide = read(project, '.agent', 'ARCHITECTURE.md');
+  assert.match(guide, /### Design\n\n#### Web UI/);
+  assert.match(guide, /## By stack[\s\S]*\| `react` \| `react-best-practices` \|/);
+  assert.match(guide, /## Collections[\s\S]*`react-ui`.*1 of 1 skills/);
+  const index = JSON.parse(read(project, '.agent', 'skills.index.json'));
+  assert.deepEqual(index.skills.map((x) => [x.name, x.category, x.group, x.tags]), [['react-best-practices', 'web-ui', 'Design', ['react']]]);
+});
+
+test('-h, --help and help print the same full list', () => {
+  const { cli } = world();
+  const help = cli('help');
+  assert.equal(help.code, 0);
+  assert.match(help.out, /FETCH OPTIONS/);
+  assert.equal(cli('-h').out, help.out);
+  assert.equal(cli('--help').out, help.out);
 });
 
 test('filters', () => {
@@ -296,7 +393,7 @@ test('palette shows where you are and goes back one step at a time', () => {
   assert.equal(box.state.category, null);
   box.press('tab');
   assert.match(screen(box.state), /‹ All +Alpha +· +1 of 2 +· +1 item\n/);
-  assert.match(screen(box.state), /tab next +← all +\? help +esc back/);
+  assert.match(screen(box.state), /tab next.*← all.*esc back\n.*ctrl\+g category.*ctrl\+l collection.*ctrl\+f favorite.*\/ commands.*\? help/);
   box.press('tab');
   assert.match(screen(box.state), /Beta +· +2 of 2 +· +1 item/);
   box.press('tab');
@@ -351,7 +448,7 @@ test('palette list: headings, source marks and a sign when rows are hidden', () 
   box.type('item');
   assert.doesNotMatch(screen(box.state), /Alpha +20/, 'search results are ranked, not grouped');
   const narrow = screen({ ...box.state, query: '', category: 'a' }, { columns: 46 });
-  assert.match(narrow, /enter copy .*esc back$/);
+  assert.match(narrow, /enter add here [^\n]*esc back/);
   // Every position stays on screen, and the hidden counts add up.
   for (const rows of [10, 14, 20, 40]) {
     for (let cursor = 0; cursor < 40; cursor += 1) {
@@ -373,7 +470,7 @@ test('palette fits small windows and strips control codes', () => {
     items: [{ name: 'evil', folder: 'evil', kind: 'skill', home: 'vault', source: 'mine', category: 'a', useWhen: `\x1b[2J${'long '.repeat(80)}`, tags: [] }],
   };
   const bad = [{ name: 'p', title: `\x1b[2J${'t'.repeat(200)}`, items: ['evil'], commands: [`npm install ${'x'.repeat(200)}`] }];
-  const menus = ['choose', 'category', 'name', 'confirm'].map((step) => ({
+  const menus = ['choose', 'category', 'collection', 'name', 'confirm'].map((step) => ({
     view: 'menu', menu: { names: ['evil', 'evil'], step, cursor: 0, text: 'x'.repeat(64), collection: 'p', replaces: true },
   }));
   const long = 'y'.repeat(200);
@@ -407,53 +504,57 @@ const sets = [
   { name: 'fixed', title: 'Fixed', home: 'builtin', items: ['debugging'], commands: [] },
 ];
 
-test('add to: the menu offers adding or removing, and asks before emptying', () => {
+const ctrlL = (box) => box.press('l', '\x0c', { ctrl: true });
+const ctrlG = (box) => box.press('g', '\x07', { ctrl: true });
+
+test('actions menu: plain choices, a collection step, and asks before emptying', () => {
   const box = pressing(createState(data, new Set(), { presets: sets }));
   ctrlA(box);
-  assert.deepEqual(menuEntries(box.state).map((e) => e.label), [
-    'Add to Favorites', 'Remove from both', 'Remove from solo', 'Remove from fixed', 'New collection…', 'Change category…',
-  ]);
-  assert.match(screen(box.state), /Add to · debugging/);
-  box.press('return');
+  assert.deepEqual(menuEntries(box.state).map((e) => e.label), ['Put in a category…', 'Add to a collection…', 'Add to favorites']);
+  assert.match(screen(box.state), /Actions · debugging[\s\S]*1\. Put in a category…[\s\S]*3\. Add to favorites/);
+  box.press('3', '3');
   assert.deepEqual(box.state.effect, { type: 'favorite', names: ['debugging'], on: true });
   assert.equal(box.state.view, 'list');
 
   const at = (row) => {
     box.state = { ...box.state, effect: null };
-    ctrlA(box);
+    ctrlL(box);
     for (let i = 0; i < row; i += 1) box.press('down');
     box.press('return');
   };
-  at(1);
+  ctrlL(box);
+  assert.deepEqual(menuEntries(box.state).map((e) => e.label), ['both', 'solo', 'fixed', 'New collection…']);
+  box.press('escape');
+  assert.equal(box.state.view, 'list', 'a direct shortcut goes straight back to the list');
+  at(0);
   assert.deepEqual(box.state.effect, { type: 'drop', names: ['debugging'], collection: 'both' });
-  at(3);
+  at(2);
   assert.equal(box.state.effect, null);
   assert.match(screen(box.state), /A built-in collection cannot be emptied\./);
   box.press('escape');
-  at(2);
+  at(1);
   assert.match(screen(box.state), /removes the last of solo[\s\S]*comes back/);
   box.press('left');
-  assert.equal(box.state.menu.step, 'choose');
-  assert.equal(box.state.menu.cursor, 2, 'back returns to the same row');
+  assert.equal(box.state.menu.step, 'collection');
+  assert.equal(box.state.menu.cursor, 1, 'back returns to the same row');
   box.press('return');
   box.press('return');
   assert.deepEqual(box.state.effect, { type: 'delete', collection: 'solo' });
 });
 
-test('add to: new collection names, categories and several items', () => {
+test('actions menu: new collection and category names, and several items', () => {
   const box = pressing(createState(data, new Set(), { presets: sets }));
   box.press('space', ' ');
   box.press('down');
   box.press('space', ' ');
   ctrlA(box);
-  assert.match(screen(box.state), /Add to · 2 items\n.*\n debugging, testing/);
-  assert.equal(menuEntries(box.state)[2].label, 'Add to solo');
-  assert.match(menuEntries(box.state)[2].note, /mine, has 1 of 2/);
-  assert.match(menuEntries(box.state)[3].note, /saved as your copy/);
-  for (let i = 0; i < 4; i += 1) box.press('down');
-  box.press('return');
-  box.press('return');
-  assert.match(screen(box.state), /Type a name/);
+  assert.match(screen(box.state), /Actions · 2 items\n.*\n debugging, testing/);
+  box.press('2', '2');
+  assert.equal(menuEntries(box.state)[1].label, 'solo');
+  assert.match(menuEntries(box.state)[1].note, /yours, has 1 of 2/);
+  assert.match(menuEntries(box.state)[2].note, /saved as your copy/);
+  box.press('4', '4');
+  assert.match(screen(box.state), /Name of the new collection/);
   box.type('My Set!');
   assert.equal(box.state.menu.text, 'my-set');
   box.press('backspace');
@@ -462,19 +563,79 @@ test('add to: new collection names, categories and several items', () => {
   assert.deepEqual(box.state.effect, { type: 'create', names: ['debugging', 'testing'], collection: 'my-set' });
 
   box.state = { ...box.state, effect: null };
-  ctrlA(box);
-  for (let i = 0; i < 4; i += 1) box.press('down');
-  box.press('return');
+  ctrlL(box);
+  box.press('4', '4');
   box.type('solo');
   box.press('return');
   assert.match(screen(box.state), /"solo" already exists/);
   box.press('escape');
-  box.press('down');
-  box.press('return');
-  assert.match(screen(box.state), /Move · 2 items/);
+  box.press('escape');
+  assert.equal(box.state.view, 'list');
+
+  ctrlA(box);
+  box.press('1', '1');
+  assert.match(screen(box.state), /Put in a category · 2 items/);
   box.press('down');
   box.press('return');
   assert.deepEqual(box.state.effect, { type: 'category', names: ['debugging', 'testing'], category: 'b' });
+
+  box.state = { ...box.state, effect: null };
+  ctrlG(box);
+  box.press('3', '3');
+  assert.match(screen(box.state), /Name of the new category/);
+  box.type('alpha');
+  box.press('return');
+  assert.match(screen(box.state), /"alpha" already exists/);
+  for (let i = 0; i < 5; i += 1) box.press('backspace');
+  box.type('Data Tools');
+  box.press('return');
+  assert.deepEqual(box.state.effect, { type: 'newCategory', names: ['debugging', 'testing'], title: 'Data Tools' });
+});
+
+test('items with no category come first and say so; ctrl+g goes to the category list', () => {
+  const loose = {
+    name: 'loose', folder: 'loose', kind: 'skill', home: 'vault', source: 'fetched', category: 'uncategorized', useWhen: 'Something new', tags: [],
+  };
+  const unsorted = { categories: [...data.categories, { id: 'uncategorized', title: 'Uncategorized' }], items: [...data.items, loose] };
+  const box = pressing(createState(unsorted));
+  assert.equal(visible(box.state)[0].name, 'loose');
+  assert.match(screen(box.state, { columns: 100 }), /No category yet\. Press ctrl\+g/);
+  ctrlG(box);
+  assert.equal(box.state.menu.step, 'category');
+  assert.match(screen(box.state), /Put in a category · loose[\s\S]*New category…/);
+  box.press('escape');
+  assert.equal(box.state.view, 'list');
+  box.press('f', '\x06', { ctrl: true });
+  assert.deepEqual(box.state.effect, { type: 'favorite', names: ['loose'], on: true });
+});
+
+test('/ lists every command; enter uses it or says how to run it', () => {
+  const box = pressing(createState(data, new Set(), { presets: sets }));
+  box.press('/', '/');
+  assert.equal(box.state.view, 'commands');
+  assert.match(screen(box.state, { rows: 30 }), /Commands[\s\S]*Open the command palette[\s\S]*Example: voidspell/);
+  const usages = COMMANDS.flatMap((g) => g.rows.map((r) => r[0])).filter((u) => !u.startsWith('voidspell edit'));
+  assert.ok(usages.every((u) => u.startsWith('voidspell')));
+  const go = (usage) => {
+    box.press('/', '/');
+    for (let i = 0; i < usages.indexOf(usage); i += 1) box.press('down');
+    box.press('return');
+  };
+  box.press('escape');
+  assert.equal(box.state.view, 'list');
+  go(usages.find((u) => u.startsWith('voidspell doctor')));
+  assert.equal(box.state.view, 'task');
+  assert.match(screen(box.state), /Health check[\s\S]*What do you want to do\?[\s\S]*1\. Check the libraries/);
+  box.press('escape');
+  assert.equal(box.state.view, 'commands', 'esc on the first question goes back to the list of commands');
+  box.press('escape');
+  go(usages.find((u) => u.startsWith('voidspell collection list')));
+  assert.equal(box.state.tab, VIEWS.findIndex((v) => v.id === 'presets'));
+  box.press('tab', undefined, { shift: true });
+  box.press('tab', undefined, { shift: true });
+  assert.equal(box.state.tab, 0);
+  go(usages.find((u) => u.startsWith('voidspell label')));
+  assert.equal(box.state.menu.step, 'choose');
 });
 
 test('add to: after saving, the list keeps its place; nothing to add is said', () => {
@@ -487,7 +648,7 @@ test('add to: after saving, the list keeps its place; nothing to add is said', (
   box.press('tab', undefined, { shift: true });
   assert.match(screen(box.state), /No favorites yet/);
   ctrlA(box);
-  assert.match(screen(box.state), /Nothing to add/);
+  assert.match(screen(box.state), /Highlight an item first/);
   for (let i = 0; i < 2; i += 1) box.press('tab', undefined, { shift: true });
   assert.match(screen(box.state), / 1 collection\n/);
   ctrlA(box);
@@ -518,14 +679,13 @@ test('collections from the command line: add, drop and built-in names', () => {
 test('a palette session: real key presses save to the vault and keep it open', () => {
   const { library, vault, project, runIn } = world();
   const before = read(library, 'catalog.json');
-  const CTRL_A = '\x01';
-  const ENTER = '\r';
-  const DOWN = '\x1b[B';
+  const [CTRL_F, CTRL_G, CTRL_L, ENTER] = ['\x06', '\x07', '\x0c', '\r'];
   const keys = [
-    CTRL_A, ENTER,
-    CTRL_A, DOWN, DOWN, ENTER, 'my', ' ', 'stack', ENTER,
-    CTRL_A, DOWN, ENTER,
-    CTRL_A, DOWN, DOWN, DOWN, DOWN, ENTER, DOWN, ENTER,
+    CTRL_F,
+    CTRL_L, '2', 'my', ' ', 'stack', ENTER,
+    CTRL_L, ENTER,
+    CTRL_G, '4', 'Data', ' ', 'Tools', ENTER,
+    CTRL_G, '2',
     '\x1b',
   ];
   const result = runIn(project, [], {
@@ -534,10 +694,11 @@ test('a palette session: real key presses save to the vault and keep it open', (
   assert.equal(result.code, 0, result.out);
   for (const message of [
     'Added debugging to Favorites.', 'Created my-stack with debugging.', 'Added debugging to react-ui. Saved as your copy.',
-    'Moved debugging to Backend.',
+    'Created category Data Tools and moved debugging into it.', 'Moved debugging to Backend.',
   ]) assert.ok(result.out.includes(message), message);
   const catalog = JSON.parse(read(vault, 'catalog.json'));
   assert.deepEqual(catalog.overlays.debugging, { favorite: true, category: 'backend' });
+  assert.deepEqual(catalog.categories, [{ id: 'data-tools', title: 'Data Tools' }]);
   assert.deepEqual(JSON.parse(read(vault, 'presets', 'my-stack.json')).skills, ['debugging']);
   assert.match(read(vault, 'presets', 'react-ui.json'), /"debugging"/);
   assert.equal(read(library, 'catalog.json'), before);
@@ -630,11 +791,15 @@ test('wide windows show names beside the details; narrow ones put details below'
 
 test('every screen draws in every color mode, within the window', () => {
   const sheet = { rows: [{ name: 'debugging', action: 'edited' }], related: [data.items[1]], cursor: 1, checked: [], commands: ['npm install x'], refused: false, preset: 'p' };
-  const menu = { names: ['debugging'], step: 'choose', cursor: 0, text: '' };
+  const menu = { names: ['debugging'], step: 'choose', cursor: 0, text: '', trail: [] };
   const views = [
     { view: 'list' }, { view: 'list', tab: 3 }, { view: 'list', query: 'owner/repo' }, { view: 'review', review: sheet },
     { view: 'result', result: sheet }, { view: 'menu', menu }, { view: 'help' }, { view: 'preview', preview: ['x'.repeat(200)] },
     { view: 'fetch', fetch: { step: 'loading', input: 'x'.repeat(200) } },
+    { view: 'task', task: { title: 'Delete a collection', at: 0, history: [], cursor: 0, text: '', values: {}, steps: [
+      { kind: 'pick', key: 'c', label: 'Which? '.repeat(30), choices: [{ label: 'x'.repeat(100), note: 'y'.repeat(100), value: 'x' }] }] } },
+    { view: 'task', task: { title: 'New', at: 0, history: [], cursor: 0, text: 'z'.repeat(200), values: {}, steps: [{ kind: 'text', key: 'n', label: 'Name:', check: () => null }] } },
+    { view: 'output', output: { title: 'Update copies', scroll: 0, lines: ['x'.repeat(200), 'two', ...Array(60).fill('line')] } },
   ];
   for (const mode of ['truecolor', '256', 'basic', 'off']) {
     for (const extra of views) {
@@ -654,7 +819,7 @@ test('every screen draws in every color mode, within the window', () => {
 test('? lists the keys, scrolls in a short window and closes', () => {
   const box = pressing(createState(data));
   box.press('?', '?');
-  assert.match(screen(box.state, { rows: 40 }), /Keys[\s\S]*Find[\s\S]*Act[\s\S]*Marks[\s\S]*Leave[\s\S]*esc back/);
+  assert.match(screen(box.state, { rows: 40 }), /Keys[\s\S]*Find[\s\S]*Add to your project[\s\S]*Organize[\s\S]*ctrl\+g[\s\S]*Marks[\s\S]*Leave[\s\S]*esc back/);
   assert.match(screen(box.state, { rows: 12 }), /↓ more[\s\S]*↑↓ scroll/);
   for (let i = 0; i < 40; i += 1) box.press('down');
   assert.match(screen(box.state, { rows: 12 }), /ctrl\+c +quit at once/);
@@ -662,4 +827,93 @@ test('? lists the keys, scrolls in a short window and closes', () => {
   assert.equal(box.state.view, 'list');
   box.type('a?');
   assert.equal(box.state.query, 'a?', 'inside a search it is typed');
+});
+
+test('/ commands ask for what they need, then do it', () => {
+  const box = pressing(createState(data, new Set(['testing']), { presets: sets }));
+  const usages = COMMANDS.flatMap((g) => g.rows.map((r) => r[0])).filter((u) => !u.startsWith('voidspell edit'));
+  const go = (prefix) => {
+    box.press('/', '/');
+    box.state = { ...box.state, commands: { cursor: usages.findIndex((u) => u.startsWith(prefix)) } };
+    box.press('return');
+  };
+  // Deleting a collection: pick one of yours, confirm, then the change is asked for.
+  const mine = sets.filter((p) => p.home === 'vault');
+  go('voidspell collection delete');
+  if (mine.length) {
+    assert.equal(box.state.view, 'task');
+    assert.match(screen(box.state), /Which of your collections\?/);
+    box.press('return');
+    assert.match(screen(box.state), /Delete the collection .*The skills in it stay\./);
+    box.press('return');
+    assert.deepEqual(box.state.effect, { type: 'delete', collection: mine[0].name });
+    assert.equal(box.state.view, 'list');
+  } else {
+    assert.match(screen(box.state), /no collections of your own/);
+  }
+  // A confirmation can be declined, and esc steps back one question at a time.
+  go('voidspell remove');
+  assert.equal(box.state.view, 'task');
+  box.press('return');
+  box.press('escape');
+  assert.match(screen(box.state), /Which copy do you want to remove\?/);
+  box.press('return');
+  box.press('return');
+  assert.deepEqual(box.state.effect, { type: 'run', args: ['remove', 'testing'], flags: { yes: true }, title: 'Remove testing' });
+  // A typed name is checked before it is used.
+  go('voidspell create');
+  assert.match(screen(box.state), /Name \(letters, digits, hyphens\)/);
+  box.press('return');
+  assert.match(screen(box.state), /Use letters, digits and hyphens\./);
+  box.type('My Skill');
+  box.press('return');
+  assert.match(screen(box.state), /What is it\?[\s\S]*1\. A skill[\s\S]*2\. A doc/);
+  box.press('2', '2');
+  assert.deepEqual(box.state.effect, { type: 'run', args: ['create', 'my-skill'], flags: { yes: true, doc: true }, title: 'Create my-skill' });
+  // Categories: the later questions depend on the first answer.
+  go('voidspell category');
+  box.press('4', '4');
+  assert.deepEqual(box.state.effect.args, ['category', 'list']);
+  // On the Collections tab nothing is highlighted, so a command that needs skills says so.
+  const none = pressing({ ...createState(data, new Set(), { presets: sets }), tab: VIEWS.findIndex((v) => v.id === 'presets') });
+  none.press('/', '/');
+  none.state = { ...none.state, commands: { cursor: usages.findIndex((u) => u.startsWith('voidspell collection new')) } };
+  none.press('return');
+  assert.equal(none.state.view, 'list');
+  assert.match(screen(none.state), /Highlight or select skills in Library first/);
+});
+
+test('output of a command is shown, scrolls and closes', () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `row ${i}`);
+  const box = pressing({ ...createState(data), view: 'output', output: { title: 'Update copies', lines, scroll: 0 } });
+  assert.match(screen(box.state, { rows: 12 }), /Update copies[\s\S]*row 0[\s\S]*lines 1–8 of 40/);
+  box.press('pagedown');
+  assert.match(screen(box.state, { rows: 12 }), /row 10/);
+  box.press('return');
+  assert.equal(box.state.view, 'list');
+});
+
+test('/ change a collection: mark the skills, then add or take out only those', () => {
+  const box = pressing(createState(data, new Set(), { presets: sets }));
+  const usages = COMMANDS.flatMap((g) => g.rows.map((r) => r[0]));
+  assert.ok(usages.some((u) => u.startsWith('voidspell edit')), 'the terminal command stays');
+  box.press('/', '/');
+  assert.doesNotMatch(screen(box.state, { rows: 60 }), /Open in your editor/, 'but the palette does not offer it');
+  const shown = () => { box.press('escape'); box.press('/', '/'); };
+  shown();
+  const rows = usages.filter((u) => !u.startsWith('voidspell edit'));
+  box.state = { ...box.state, commands: { cursor: rows.findIndex((u) => u.startsWith('voidspell collection add')) } };
+  box.press('return');
+  box.press('2', '2'); // take skills out
+  box.press('1', '1'); // the collection "both": debugging, testing
+  assert.match(screen(box.state), /Mark the skills to take out of both[\s\S]*\[ \] debugging[\s\S]*\[ \] testing/);
+  box.press('return');
+  assert.match(screen(box.state), /Mark at least one/);
+  box.press('down');
+  box.press('space', ' ');
+  assert.match(screen(box.state), /\[ \] debugging[\s\S]*\[x\] testing/);
+  box.press('return');
+  assert.match(screen(box.state), /Take testing out of both\? They stay in the library\./);
+  box.press('return');
+  assert.deepEqual(box.state.effect, { type: 'drop', names: ['testing'], collection: 'both' });
 });

@@ -21,6 +21,7 @@ export const vaultRoot = () => path.resolve(process.env.VOIDSPELL_HOME || path.j
 
 const BOOLEAN_FLAGS = new Set([
   'all', 'yes', 'force', 'dry-run', 'json', 'here', 'void', 'no-index', 'help', 'version', 'replace', 'folder', 'doc', 'builtin', 'setup', 'off',
+  'from-project', 'check', 'fix', 'suggest', 'favorite', 'guide', 'update',
 ]);
 
 export function parseArgs(argv) {
