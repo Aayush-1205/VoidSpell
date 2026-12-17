@@ -1,5 +1,5 @@
 /** `voidspell fetch` in a terminal: the fetch screens on their own. */
-import { parseSource } from '../fetch.js';
+import { cancelDownloads, parseSource } from '../fetch.js';
 import { openSource } from '../fetching.js';
 import { ask, clean, fail } from '../util.js';
 import { fetchDriver, fetchStart, reduceFetch, renderFetch } from './fetch.js';
@@ -10,6 +10,7 @@ const say = (text = '') => process.stdout.write(`${text}\n`);
 
 export async function fetchScreen(args, flags) {
   if (flags.here && (flags.void || flags.builtin)) fail('Choose either --here or --void.');
+  if (flags.here && flags.both) fail('Choose either --here or --both.');
   const input = args.join(' ') || await ask('Paste a link, owner/repo or "npx skills add" command: ');
   // A source that cannot be read is said plainly, without opening a screen.
   parseSource(input);
@@ -29,6 +30,7 @@ export async function fetchScreen(args, flags) {
         return { page, effect: null };
       },
       render: (state, size) => renderFetch(state.page, size, colors),
+      cancel: cancelDownloads,
     });
   } finally {
     driver.close();
@@ -45,7 +47,8 @@ export async function fetchScreen(args, flags) {
     return 0;
   }
   const where = page.savedTo === 'project' ? 'this project' : flags.builtin ? 'the built-in library' : 'your library';
-  say(`Saved to ${where}: ${saved.join(', ')}`);
+  const already = page.saved.every((s) => s.status === 'already');
+  say(`${already ? `Already in ${where}` : `Saved to ${where}`}: ${saved.join(', ')}`);
   if (page.added) say('Also added to this project.');
   else if (page.savedTo === 'library' && !flags.builtin) say(`Use in a project: voidspell add ${saved.join(' ')}`);
   return 0;

@@ -8,9 +8,12 @@ import {
 } from './catalog.js';
 import { choose, discover, git, inspect, parseSource, stage, stageFile } from './fetch.js';
 import { referencedFiles } from './github.js';
+import { changedLines, describeFinding, isHigh, scanSkill } from './security.js';
 import { suggestCategory } from './suggest.js';
+import { copy } from './copy.js';
 import { hashTree, install, resolveTarget } from './install.js';
-import { ask, assertContained, clean, confirm, fail, frontmatter, interactive, isSafeName } from './util.js';
+import { describeKnown, knownAs, savedSkills } from './known.js';
+import { ask, assertContained, clean, confirm, fail, frontmatter, interactive, isSafeName, listFiles } from './util.js';
 
 const say = (text = '') => process.stdout.write(`${text}\n`);
 const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -30,12 +33,15 @@ export function tagList(value) {
   return [...new Set(tags)];
 }
 
-function review(candidate, report) {
+function review(candidate, report, found) {
   say(`\n${report.name}  (${count(report.files.length, 'file')}, ${Math.round(report.bytes / 1024) || 1} KB)`);
   say(`  Description: ${candidate.description}`);
   say(`  License:     ${clean(report.license || 'none found')}`);
   if (report.scripts.length) say(`  Scripts:     ${clean(report.scripts.join(', '))}`);
   if (report.hosts.length) say(`  Web hosts:   ${report.hosts.join(', ')}`);
+  if (found) say(`  Library:     ${clean(describeKnown(found))}`);
+  if (report.permissions) say(`  Allows:      ${report.permissions}`);
+  for (const finding of report.findings) say(`  Risk:        ${describeFinding(finding)}`);
   say(`  Files:       ${clean(report.files.slice(0, 20).join(', '))}${report.files.length > 20 ? ', …' : ''}`);
   say('  Agents follow what a skill says. Read it before accepting. No script is run during import.');
 }
@@ -138,6 +144,7 @@ export async function claimName(home, name, flags) {
 
 function chooseDestination(flags) {
   if (flags.here && (flags.void || flags.builtin)) fail('Choose either --here or --void.');
+  if (flags.here && flags.both) fail('Choose either --here or --both.');
   return flags.here ? 'here' : homeFor(flags);
 }
 
@@ -149,7 +156,8 @@ export async function fetchCommand(args, flags) {
   let source = parseSource(input);
   if (flags.folder && source.type === 'github-file') source = source.folder;
   const where = chooseDestination(flags);
-  const target = where === 'here' ? resolveTarget(flags) : null;
+  // Found before anything is saved, so --both cannot stop half way for want of a project.
+  const target = where === 'here' || flags.both ? resolveTarget(flags) : null;
   say(source.type === 'local' ? `Reading ${source.location} …` : `Downloading ${source.location} …`);
   const staged = await download(source);
   try {
@@ -173,13 +181,27 @@ export async function fetchCommand(args, flags) {
     const imported = [];
     for (const candidate of chosen) {
       const report = inspect(candidate, flags.as, staged.root);
-      review(candidate, report);
+      const found = where === 'here' ? null : knownAs(savedSkills(where), candidate, source);
+      review(candidate, report, found);
       if (report.problems.length) {
         report.problems.forEach((p) => say(`  Problem: ${p}`));
         process.exitCode = 1;
         continue;
       }
       if (flags['dry-run']) continue;
+      // --yes must not accept flagged text that nobody has read.
+      if (report.findings.some(isHigh) && !flags.force) {
+        say(`Skipped ${report.name}: it has high risk findings. Read them, then fetch without --yes, or add --force.`);
+        process.exitCode = 1;
+        continue;
+      }
+      // Options that would change the saved entry are not dropped without a word: they need --replace.
+      const changes = ['category', 'tags', 'use-when', 'not-for', 'related'].some((name) => flags[name] !== undefined);
+      if (found?.state === 'same' && !flags.replace && !flags.as && !changes) {
+        say(`Already saved as ${found.name}.`);
+        imported.push(found.name);
+        continue;
+      }
       const done = where === 'here'
         ? await importHere(target, candidate, report, source, staged, flags)
         : await importFetched(where, candidate, report, source, staged, flags);
@@ -189,12 +211,26 @@ export async function fetchCommand(args, flags) {
     else if (!imported.length) say('\nNothing was saved.');
     else {
       say(`\nFetched ${imported.length} of ${chosen.length}.`);
-      if (where !== 'here') say(`Use in a project: voidspell add ${imported.join(' ')}`);
+      if (flags.both && where !== 'here') addBoth(target, imported);
+      else if (where !== 'here') say(`Use in a project: voidspell add ${imported.join(' ')}`);
     }
   } finally {
     staged.cleanup();
   }
   return process.exitCode || 0;
+}
+
+/** The second half of --both: copies what is now in the library into the project. */
+function addBoth(target, names) {
+  const { rows, guide } = copy(target, { names });
+  for (const { name, action } of rows) {
+    if (action === 'edited' || action === 'conflict') {
+      say(`Kept your files for ${name} in ${target.skills}.`);
+      process.exitCode = 1;
+    } else say(`Added ${name} to ${target.skills}`);
+  }
+  if (guide?.file) say(`Guide: ${guide.file}`);
+  if (guide?.note) say(guide.note);
 }
 
 /** Copies one fetched skill into a project. Returns the install result and guide. */
@@ -382,6 +418,24 @@ export async function upstreamCommand(args, flags) {
   return process.exitCode || 0;
 }
 
+const CHANGE_LIMIT = 40;
+
+/** Prints the lines an update would add and remove, so they are read before it is accepted. */
+function showChanges(current, incoming, files) {
+  const textOf = (dir, file) => {
+    const full = path.join(dir, file);
+    if (!fs.existsSync(full) || fs.statSync(full).size > 512 * 1024) return '';
+    const text = fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n');
+    return text.includes('\0') ? '' : text;
+  };
+  const lines = files.flatMap((file) => {
+    const changes = changedLines(textOf(current, file), textOf(incoming, file));
+    return changes.length ? [`  ${clean(file)}`, ...changes.map((c) => `    ${c}`)] : [];
+  });
+  lines.slice(0, CHANGE_LIMIT).forEach((line) => say(line));
+  if (lines.length > CHANGE_LIMIT) say(`  … ${lines.length - CHANGE_LIMIT} more changed lines`);
+}
+
 async function refresh(home, name, record, sources, action, flags) {
   const staged = await download(record);
   try {
@@ -401,6 +455,15 @@ async function refresh(home, name, record, sources, action, flags) {
     const edited = [...new Set([...Object.keys(local), ...Object.keys(record.files)])].filter((f) => local[f] !== record.files[f]);
     review(candidate, report);
     say(`  Changed:     ${clean(changed.join(', '))}`);
+    showChanges(destination, candidate.dir, changed);
+    const known = new Set((fs.existsSync(destination) ? scanSkill(destination, listFiles(destination)).findings : [])
+      .filter(isHigh).map((f) => `${f.file} ${f.text}`));
+    const added = report.findings.filter((f) => isHigh(f) && !known.has(`${f.file} ${f.text}`));
+    if (added.length && flags.yes && !flags.force) {
+      say(`${name}: skipped, this update adds high risk findings. Run it without --yes to review, or add --force.`);
+      process.exitCode = 1;
+      return;
+    }
     if (edited.length && !flags.force) {
       say(`${name}: skipped, you edited ${clean(edited.join(', '))}. Use --force to overwrite.`);
       process.exitCode = 1;

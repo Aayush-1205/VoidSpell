@@ -12,7 +12,16 @@ export const MARKER = '<!-- voidspell:generated -->';
 // Guides written under the tool's earlier name are still its own files.
 const OLD_MARKER = '<!-- devcraft:generated -->';
 
-const isOurs = (file) => !fs.existsSync(file) || [MARKER, OLD_MARKER].some((marker) => readText(file).startsWith(marker));
+// A folder or unreadable file at a guide's path is not ours; it is left alone, without an error.
+function isOurs(file) {
+  if (!fs.existsSync(file)) return true;
+  try {
+    const text = readText(file);
+    return [MARKER, OLD_MARKER].some((marker) => text.startsWith(marker));
+  } catch {
+    return false;
+  }
+}
 
 /** Close-call rows from the library's ARCHITECTURE.md where every named skill is installed. */
 function closeCalls(installed, all) {
@@ -109,6 +118,8 @@ export function renderGuide(target, lock) {
       '3. If no row matches, work without a skill.',
       '4. When several apply, discovery, planning and debugging skills come first.', '',
       'User instructions and project rule files take precedence over skills. Some skills mention others that are not installed.'].join('\n'),
+    '## Read before adding',
+    'Other skills can be read without copying them into the project. Find one with `voidspell search <words>`, or `voidspell search text:<word>` to look inside the files, then run `voidspell read <name>`, and `voidspell read <name> <file>` for a topic file. Run `voidspell add <name>` only when the skill is needed for ongoing work.',
     `## Installed skills (${installed.length})`,
     groupedTables(groups, installed) || 'No skills are installed.',
   ];
@@ -127,14 +138,26 @@ export function renderGuide(target, lock) {
   return `${parts.join('\n\n')}\n`;
 }
 
-/** Writes ARCHITECTURE.md, or SKILLS.md when the project already has its own ARCHITECTURE.md. */
+// Names the guide had before; a copy VoidSpell wrote is removed when the new one is written.
+const OLD_NAMES = ['ARCHITECTURE.md', 'SKILL-LIST.md', 'SKILLS.md'];
+
+/** Writes SKILL-GUIDE.md, or SKILLS.md when the project already has its own SKILL-GUIDE.md. */
 export function writeGuide(target, lock) {
-  const file = ['ARCHITECTURE.md', 'SKILLS.md'].map((name) => path.join(target.base, name)).find(isOurs);
-  if (!file) return { file: null, note: 'ARCHITECTURE.md and SKILLS.md both exist and were not made by VoidSpell, so no guide was written.' };
+  const file = ['SKILL-GUIDE.md', 'SKILLS.md'].map((name) => path.join(target.base, name)).find(isOurs);
+  if (!file) return { file: null, note: 'SKILL-GUIDE.md and SKILLS.md both exist and were not made by VoidSpell, so no guide was written.' };
   assertContained(target.root, file);
   writeFileAtomic(file, renderGuide(target, lock));
   writeFileAtomic(path.join(target.base, 'skills.index.json'), `${indexJson(lock)}
 `);
-  const note = file.endsWith('SKILLS.md') ? 'Your ARCHITECTURE.md was left alone; the guide is in SKILLS.md.' : null;
+  for (const old of OLD_NAMES.map((name) => path.join(target.base, name))) {
+    if (old === file || !fs.existsSync(old) || !isOurs(old)) continue;
+    try {
+      assertContained(target.root, old);
+      fs.rmSync(old);
+    } catch {
+      // Open in another program or read-only: the new guide is written, the old one stays.
+    }
+  }
+  const note = file.endsWith('SKILLS.md') ? 'Your SKILL-GUIDE.md was left alone; the guide is in SKILLS.md.' : null;
   return { file, note };
 }

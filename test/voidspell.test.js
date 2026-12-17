@@ -50,7 +50,7 @@ test('add copies only what was chosen and writes a guide', () => {
   const out = ok('add', 'debugging', 'git-workflow');
   assert.match(out, /Related skills \(not copied\):.*test-strategy/);
   assert.deepEqual(fs.readdirSync(path.join(project, '.agent', 'skills')).sort(), ['debugging', 'git-workflow']);
-  const guide = read(project, '.agent', 'ARCHITECTURE.md');
+  const guide = read(project, '.agent', 'SKILL-GUIDE.md');
   assert.ok(guide.startsWith('<!-- voidspell:generated -->'));
   const indexed = [...guide.matchAll(/`(skills\/[\w-]+\/SKILL\.md)`/g)].map((m) => m[1]).sort();
   assert.deepEqual(indexed, ['skills/debugging/SKILL.md', 'skills/git-workflow/SKILL.md']);
@@ -104,12 +104,12 @@ test('copies made under the old lock format still update', () => {
 
 test('files the tool did not make are left alone', () => {
   const { project, cli, ok } = world();
-  write(project, '.agent/ARCHITECTURE.md', '# Mine\n');
+  write(project, '.agent/SKILL-GUIDE.md', '# Mine\n');
   write(project, '.agent/skills/debugging/SKILL.md', 'hand made');
   assert.equal(cli('add', 'debugging').code, 1);
   assert.equal(read(project, '.agent', 'skills', 'debugging', 'SKILL.md'), 'hand made');
   ok('add', 'git-workflow');
-  assert.equal(read(project, '.agent', 'ARCHITECTURE.md'), '# Mine\n');
+  assert.equal(read(project, '.agent', 'SKILL-GUIDE.md'), '# Mine\n');
   assert.ok(exists(project, '.agent', 'SKILLS.md'));
 });
 
@@ -146,7 +146,10 @@ test('fetch saves to the vault and leaves the built-in library alone', () => {
   assert.match(read(vault, 'ARCHITECTURE.md'), /\| `brand-new` \| Testing \\\| pipes \|/);
   assert.equal(read(library, 'ARCHITECTURE.md'), before);
   assert.match(ok('search', 'source:fetched', 'tag:x'), /brand-new/);
-  assert.equal(cli('fetch', source, '--yes').code, 1, 'duplicates need --replace');
+  assert.match(ok('fetch', source, '--yes'), /Already saved as brand-new/);
+  assert.equal(cli('fetch', source, '--yes', '--tags', 'z').code, 1, 'changing a saved skill needs --replace');
+  fs.appendFileSync(path.join(source, 'brand-new', 'SKILL.md'), '\nNewer.\n');
+  assert.equal(cli('fetch', source, '--yes').code, 1, 'other content under a used name needs --replace');
   ok('fetch', source, '--yes', '--replace');
   ok('fetch', source, '--yes', '--as', 'renamed');
   assert.match(read(vault, 'skills', 'renamed', 'SKILL.md'), /^name: renamed$/m);
@@ -186,7 +189,7 @@ test('fetch --here changes only the current project', () => {
   makeSkill(source, 'local-only', 'local-only');
   ok('fetch', source, '--here', '--yes');
   assert.ok(exists(project, '.agent', 'skills', 'local-only', 'SKILL.md'));
-  assert.match(read(project, '.agent', 'ARCHITECTURE.md'), /`local-only`/);
+  assert.match(read(project, '.agent', 'SKILL-GUIDE.md'), /`local-only`/);
   assert.ok(!exists(vault));
   assert.match(ok('status'), /external/);
   ok('remove', 'local-only');
@@ -242,7 +245,8 @@ test('guides from the earlier name are rewritten, and the old flag is explained'
   const { project, cli, ok } = world();
   write(project, '.agent/ARCHITECTURE.md', '<!-- devcraft:generated -->\nold\n');
   ok('add', 'debugging');
-  assert.ok(read(project, '.agent', 'ARCHITECTURE.md').startsWith('<!-- voidspell:generated -->'));
+  assert.ok(read(project, '.agent', 'SKILL-GUIDE.md').startsWith('<!-- voidspell:generated -->'));
+  assert.ok(!exists(project, '.agent', 'ARCHITECTURE.md'), 'the guide under its old name is removed');
   assert.ok(!exists(project, '.agent', 'SKILLS.md'));
   const old = cli('fetch', 'owner/repo', '--skills', '--yes');
   assert.equal(old.code, 1);
@@ -256,4 +260,38 @@ test('a copy without the built-in library still works', () => {
   assert.match(runIn(project, ['list'], { env }).out, /Nothing here yet/);
   assert.equal(runIn(project, ['create', 'first', '--yes'], { env }).code, 0);
   assert.match(runIn(project, ['doctor'], { env }).out, /No built-in skills/);
+});
+
+test('read prints a skill without copying it, and only its own files', () => {
+  const { project, cli, ok } = world();
+  assert.match(cli('read', 'debugging').out, /# debugging \(skill, builtin\): SKILL\.md/);
+  const data = JSON.parse(cli('read', 'debugging', '--json').out);
+  assert.equal(data.file, 'SKILL.md');
+  assert.ok(data.content.length && data.files.includes('SKILL.md'));
+  assert.ok(!exists(project, '.agent'), 'nothing is written');
+  for (const file of ['../../catalog.json', 'nope.md']) {
+    const bad = cli('read', 'debugging', file);
+    assert.equal(bad.code, 1, file);
+    assert.match(bad.out, /has no file/);
+  }
+});
+
+test('something unreadable at a guide path does not break adding', () => {
+  const { project, ok } = world();
+  write(project, '.agent/ARCHITECTURE.md/keep.txt', 'x');
+  ok('add', 'debugging');
+  assert.ok(exists(project, '.agent', 'SKILL-GUIDE.md'));
+  assert.ok(exists(project, '.agent', 'ARCHITECTURE.md', 'keep.txt'));
+});
+
+test('search text: looks inside files and names the ones that matched', () => {
+  const { cli } = world();
+  const word = 'zebrafinch';
+  assert.match(cli('search', `text:${word}`).out, /Nothing matches/);
+  cli('fork', 'debugging');
+  const show = JSON.parse(cli('show', 'debugging', '--json').out);
+  fs.writeFileSync(path.join(show.dir, 'notes.md'), `The ${word.toUpperCase()} case.`);
+  const [found] = JSON.parse(cli('search', `text:${word}`, '--json').out);
+  assert.deepEqual([found.name, found.matches], ['debugging', ['notes.md']]);
+  assert.match(cli('search', `text:${word}`).out, /in: notes\.md/);
 });

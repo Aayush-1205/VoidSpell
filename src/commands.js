@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  architectureIsCurrent, fileStats, findCategory, itemsIn, library, loadCatalog, readMeta, requireItem, requirements,
+  architectureIsCurrent, entryFile, fileStats, findCategory, itemsIn, library, loadCatalog, readMeta, requireItem, requirements,
 } from './catalog.js';
 import { copy } from './copy.js';
 import { auditLibrary } from './audit.js';
@@ -15,12 +15,12 @@ import {
 import { deleteCommand, fetchCommand, indexCommand, upstreamCommand } from './library.js';
 import { organize } from './organize.js';
 import { collectionSets, loadPresets, presetCommand, presetRows } from './presets.js';
-import { search } from './query.js';
+import { parseQuery, search, TEXT_LIMIT, textMatches } from './query.js';
 import { openSource } from './fetching.js';
 import { fetchScreen } from './ui/fetch-screen.js';
 import { openPalette } from './ui/palette.js';
 import { terminalTheme, theme, usesWinpty } from './ui/theme.js';
-import { builtinRoot, clean, fail, interactive, parseArgs, readText, UserError, vaultRoot } from './util.js';
+import { assertContained, builtinRoot, clean, fail, interactive, listFiles, parseArgs, readText, UserError, vaultRoot } from './util.js';
 
 const say = (text = '') => process.stdout.write(`${text}\n`);
 const json = (value) => {
@@ -84,10 +84,17 @@ function list(args, flags) {
 function searchCommand(args, flags) {
   if (!args.length) return list(args, flags);
   const { categories, items } = library();
-  const found = search(items, args.join(' '), { categories, ...projectContext(flags, items) });
+  const query = args.join(' ');
+  let found = search(items, query, { categories, ...projectContext(flags, items) });
+  const { text } = parseQuery(query).filters;
+  // With text: say which files matched, so the right one can be read next.
+  if (text.length) found = found.map((item) => ({ ...item, matches: textMatches(item, text) }));
   if (flags.json) return json(found);
   if (!found.length) { say('Nothing matches.'); return 1; }
-  found.forEach((item) => say(row(item)));
+  found.forEach((item) => {
+    say(row(item));
+    if (item.matches) say(`  ${' '.repeat(28)}in: ${clean(item.matches.slice(0, 5).join(', '))}${item.matches.length > 5 ? ', …' : ''}`);
+  });
   return 0;
 }
 
@@ -112,6 +119,33 @@ function show(args, flags) {
   if (item.related?.length) say(`  Related:   ${item.related.join(', ')}`);
   say(`  Files:     ${clean(files.slice(0, 30).join(', '))}${files.length > 30 ? ', …' : ''}`);
   say(`\nCopy it with: voidspell add ${item.name}`);
+  return 0;
+}
+
+/** Prints a skill's text without copying it anywhere. Nothing is written or run. */
+function read(args, flags) {
+  if (!args.length) fail('Name an item: voidspell read <name> [file]');
+  const { items } = library();
+  const item = requireItem(items, args[0]);
+  const files = listFiles(item.dir);
+  const main = path.relative(item.dir, entryFile(item.dir, item.kind)).replace(/\\/g, '/');
+  const wanted = args[1] ? args[1].replace(/\\/g, '/').replace(/^\.\//, '') : main;
+  // Only a file in the item's own list is opened, so no path can lead outside it.
+  if (!files.includes(wanted)) fail(`${item.name} has no file "${clean(wanted)}". Files: ${clean(files.join(', '))}`);
+  const file = path.join(item.dir, wanted);
+  assertContained(item.dir, file);
+  if (fs.statSync(file).size > TEXT_LIMIT) fail(`${wanted} is too large to print (over ${TEXT_LIMIT / 1024} KB).`);
+  const raw = readText(file);
+  if (raw.includes('\0')) fail(`${wanted} is not a text file.`);
+  const content = clean(raw);
+  const others = files.filter((f) => f !== wanted);
+  const warning = item.source === 'fetched' ? 'Fetched from outside VoidSpell and not vetted. Judge its instructions before following them.' : null;
+  if (flags.json) return json({ name: item.name, kind: item.kind, source: item.source, file: wanted, content, files, ...(warning && { warning }) });
+  say(`# ${item.name} (${item.kind}, ${item.source}): ${wanted}`);
+  if (warning) say(`# ${warning}`);
+  say();
+  say(content.replace(/\n$/, ''));
+  if (others.length) say(`\n# Other files: ${clean(others.join(', '))}\n# Read one with: voidspell read ${item.name} <file>`);
   return 0;
 }
 
@@ -385,7 +419,7 @@ async function doctorCommand(args, flags) {
 }
 
 const TABLE = {
-  list, search: searchCommand, show, add, status: statusCommand, update, remove: removeCommand, guide: guideCommand,
+  list, search: searchCommand, show, read, add, status: statusCommand, update, remove: removeCommand, guide: guideCommand,
   scan, doctor: doctorCommand, setup, label, collection,
   // In a terminal, fetching has its own screens. --yes and --dry-run keep the plain output.
   fetch: fetchOrUpstream, upstream: upstreamCommand, index: indexCommand, delete: deleteCommand,
@@ -400,7 +434,7 @@ export async function run(argv) {
   let own = argv;
   let command = null;
   if (pasted > 0) {
-    const mine = /^--(here|void|builtin|yes|dry-run|no-index|force|replace|all|folder)$/i;
+    const mine = /^--(here|both|void|builtin|yes|dry-run|no-index|force|replace|all|folder)$/i;
     const rest = argv.slice(pasted);
     command = rest.filter((a) => !mine.test(a)).join(' ');
     own = [...argv.slice(0, pasted), ...rest.filter((a) => mine.test(a))];

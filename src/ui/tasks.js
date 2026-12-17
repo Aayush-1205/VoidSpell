@@ -33,6 +33,7 @@ const needItems = (ctx, what) => (ctx.names.length ? null
 const BUILDERS = [
   ['voidspell search', () => ({ jump: 'search' })],
   ['voidspell show', () => ({ jump: 'preview' })],
+  ['voidspell read', () => ({ jump: 'preview' })],
   ['voidspell add', () => ({ jump: 'add' })],
   ['voidspell label', (ctx) => needItems(ctx, 'label') || ({ jump: 'menu', step: 'choose' })],
   ['voidspell collection list', () => ({ jump: 'presets' })],

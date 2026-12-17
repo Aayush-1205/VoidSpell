@@ -1,10 +1,12 @@
 /** Layout B: a search-first command palette. State and drawing are pure so they can be tested. */
 import fs from 'node:fs';
+import path from 'node:path';
 import { entryFile } from '../catalog.js';
+import { cancelDownloads } from '../fetch.js';
 import { COMMANDS } from '../help.js';
-import { parseQuery, search } from '../query.js';
+import { parseQuery, search, TEXT_LIMIT } from '../query.js';
 import { suggestCategory } from '../suggest.js';
-import { isSafeName, readText, UserError } from '../util.js';
+import { clean, isSafeName, listFiles, readText, UserError } from '../util.js';
 import { sentence, startTask } from './tasks.js';
 import { fetchDriver, fetchStart, reduceFetch, renderFetch } from './fetch.js';
 import { clamp, count, fit, header, homeHeader, keyLine, roles, runScreen, windowed, wrap } from './screen.js';
@@ -19,12 +21,18 @@ export const VIEWS = [
 export function createState({ categories, items }, installed = new Set(), { presets = [], outdated = new Set() } = {}) {
   return {
     categories, items, presets, installed, outdated, query: '', category: null, tab: 0, cursor: 0, selected: new Set(),
-    view: 'list', scroll: 0, preview: [], menu: null, effect: null, message: '', done: null,
+    view: 'list', scroll: 0, preview: [], files: [], file: 0, menu: null, effect: null, message: '', done: null,
     review: null, result: null, fetch: null, copied: [], fetched: [], guide: null, commands: { cursor: 0 },
   };
 }
 
 const tabOf = (state) => VIEWS[state.tab].id;
+
+/** A loader gives the lines alone, or the lines with the item's files and which one is shown. */
+function openFile(loadPreview, item, index) {
+  const got = loadPreview(item, index);
+  return Array.isArray(got) ? { preview: got, files: [], file: 0 } : { preview: got.lines, files: got.files, file: got.file };
+}
 
 /** The items the current view holds, before the category and the search. */
 function poolOf(state) {
@@ -421,6 +429,10 @@ export function reduce(state, key, text, loadPreview = () => [], plan = (request
   if (state.view === 'review') return reduceReview(state, next, name, text);
   if (state.view === 'result') return reduceResult(state, next, name, text);
   if (state.view === 'preview') {
+    const files = state.files || [];
+    const show = (index) => ({ ...next, scroll: 0, ...openFile(loadPreview, visible(state)[state.cursor], index) });
+    if (files.length > 1 && name === 'tab') return show((state.file + (key.shift ? files.length - 1 : 1)) % files.length);
+    if (/^[1-9]$/.test(text || '') && Number(text) <= files.length) return show(Number(text) - 1);
     const last = Math.max(0, state.preview.length - 1);
     if (name === 'up') return { ...next, scroll: clamp(state.scroll - 1, last) };
     if (name === 'down') return { ...next, scroll: clamp(state.scroll + 1, last) };
@@ -473,7 +485,7 @@ export function reduce(state, key, text, loadPreview = () => [], plan = (request
     if (!selected.delete(current.name)) selected.add(current.name);
     return { ...next, selected };
   }
-  if (name === 'right') return current ? { ...next, view: 'preview', scroll: 0, preview: loadPreview(current) } : next;
+  if (name === 'right') return current ? { ...next, view: 'preview', scroll: 0, ...openFile(loadPreview, current, 0) } : next;
   if (name === 'return' && isSource(state.query)) {
     return { ...next, view: 'fetch', fetch: fetchStart(state.query.trim()), effect: { type: 'fetch' } };
   }
@@ -702,7 +714,7 @@ const HELP = [
     ['tab', 'step through categories; shift+tab switches view'], ['←', 'back to all categories'],
     ['/', 'list every command, with what it does and an example']]],
   ['Add to your project', [['enter', 'review the highlighted skill, then add it to .agent/'], ['space', 'select several, then press enter once'],
-    ['→', 'read the skill before adding it']]],
+    ['→', 'read the skill before adding it; tab or 1-9 opens its other files']]],
   ['Organize (works on the highlighted or selected items)', [
     ['ctrl+a', 'actions menu: category, collection, favorite'],
     ['ctrl+g', 'put in a category: pick one, or make a new one. Items with no category show first'],
@@ -940,13 +952,15 @@ export function render(state, { columns = 80, rows = 24, target = '', colors: gi
   } else if (state.view === 'preview') {
     const current = visible(state)[state.cursor];
     const kind = tabOf(state) === 'presets' ? 'collection' : current.kind === 'doc' ? 'doc' : 'SKILL.md';
-    const room = Math.max(1, rows - 4);
+    const files = state.files || [];
+    const bar = files.length > 1 ? [fit(fileBar(files, state.file), width)] : [];
+    const room = Math.max(1, rows - 4 - bar.length);
     const last = Math.min(state.preview.length, state.scroll + room);
     const range = `lines ${Math.min(state.scroll + 1, last)}–${last} of ${state.preview.length}`;
     lines = [
-      header(`${current.name} / ${kind}`, width, colors), line,
+      header(`${current.name} / ${files[state.file] || kind}`, width, colors, current.source === 'fetched' ? 'fetched, not vetted' : ''), line, ...bar,
       ...state.preview.slice(state.scroll, state.scroll + room).map((l) => fit(` ${l}`, width)), line,
-      keyLine([['esc back to list', 0], ['↑↓ scroll', 1], ['space page', 2], [range, 3]], width, colors),
+      keyLine([['esc back to list', 0], ['↑↓ scroll', 1], ...(bar.length ? [['tab next file', 1]] : []), ['space page', 2], [range, 3]], width, colors),
     ];
   } else {
     lines = listScreen(state, { rows, width, target }, colors);
@@ -954,13 +968,45 @@ export function render(state, { columns = 80, rows = 24, target = '', colors: gi
   return lines.slice(0, rows).map((l) => l ?? hint(''));
 }
 
-function previewOf(item) {
+/** The numbered files, starting just before the open one so that it is always in sight. */
+function fileBar(files, open) {
+  const from = Math.max(0, open - 1);
+  const names = files.slice(from).map((file, i) => `${from + i === open ? '›' : ' '}${from + i + 1} ${file}`);
+  return ` ${from ? '‹ ' : ''}${names.join('  ')}`;
+}
+
+/** Breaks a long line at spaces, keeping its indent. A word longer than the screen is cut. */
+export function wrapLine(text, width) {
+  let rest = clean(text).replace(/\t/g, '  ');
+  if (rest.length <= width) return [rest];
+  const indent = ' '.repeat(Math.min(/^\s*(?:[-*+] |\d+\. )?/.exec(rest)[0].length, Math.floor(width / 2)));
+  const lines = [];
+  while (rest.length > width) {
+    const space = rest.lastIndexOf(' ', width);
+    const at = space > indent.length ? space : width;
+    lines.push(rest.slice(0, at).trimEnd());
+    rest = indent + rest.slice(at).trimStart();
+  }
+  return [...lines, rest];
+}
+
+export function previewOf(item, index = 0, width = (process.stdout.columns || 80) - 2) {
   if (!item.kind) {
     return [item.title, '', 'Items:', ...item.items.map((n) => `  ${n}`),
       ...(item.commands.length ? ['', 'Optional setup:', ...item.commands.map((c) => `  ${c}`)] : [])];
   }
-  const file = entryFile(item.dir, item.kind);
-  return fs.existsSync(file) ? readText(file).split('\n') : ['Nothing to preview'];
+  if (!fs.existsSync(item.dir)) return ['Nothing to preview'];
+  const found = listFiles(item.dir);
+  const main = path.relative(item.dir, entryFile(item.dir, item.kind)).replace(/\\/g, '/');
+  const files = found.includes(main) ? [main, ...found.filter((f) => f !== main)] : found;
+  if (!files.length) return ['Nothing to preview'];
+  const file = clamp(index, files.length - 1);
+  const full = path.join(item.dir, files[file]);
+  const raw = fs.statSync(full).size > TEXT_LIMIT ? null : readText(full);
+  const lines = raw === null || raw.includes('\0')
+    ? ['This file is not shown: it is too large or not text.']
+    : raw.split(/\r?\n/).flatMap((l) => wrapLine(l, Math.max(20, width)));
+  return { lines, files, file };
 }
 
 /** Runs the palette on the alternate screen and resolves with what the user chose. */
@@ -1008,6 +1054,7 @@ export function openPalette({ library, installed, outdated, presets, target, org
     reduce: (state, key, text) => reduce(state, key, text, previewOf, (request) => copy(request, { dry: true })),
     perform: apply,
     render: (state, size) => render(state, { ...size, target, colors }),
+    cancel: cancelDownloads,
   }).then((state) => ({ ...state.done, copied: state.copied, fetched: state.fetched, guide: state.guide }))
     .finally(() => driver.close());
 }

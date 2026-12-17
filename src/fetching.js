@@ -6,6 +6,8 @@ import { copy } from './copy.js';
 import { choose, discover, inspect, parseSource } from './fetch.js';
 import { referencedFiles } from './github.js';
 import { resolveTarget } from './install.js';
+import { knownAs, savedSkills } from './known.js';
+import { begin, breathe, finish, retitle } from './progress.js';
 import {
   categoriesFor, describeEntry, download, fetchedEntry, homeFor, installHere, saveEntry, saveFetched, updateItem,
 } from './library.js';
@@ -52,13 +54,17 @@ function labelOf(source) {
 export async function openSource(input, flags = {}) {
   const original = parseSource(input);
   let source = flags.folder && original.type === 'github-file' ? original.folder : original;
+  begin(`Downloading ${labelOf(source)}`, 'Downloaded');
   let staged = await download(source);
+  finish();
   let note = '';
   let expanded = false;
 
   /** Replaces the download, keeping the old one if the new one fails. */
   async function change(next) {
+    begin(`Downloading ${labelOf(next)}`, 'Downloaded');
     const fresh = await download(next);
+    finish();
     staged.cleanup();
     staged = fresh;
     source = next;
@@ -81,8 +87,26 @@ export async function openSource(input, flags = {}) {
     const chosen = choose(candidates, expanded ? [] : wanted, flags.all);
     picked = chosen ? chosen.map(idOf) : null;
   }
+  const reports = new Map();
+  const reportOf = (candidate) => {
+    const key = `${staged.root}\n${candidate.dir}`;
+    if (!reports.has(key)) reports.set(key, inspect(candidate, flags.as, staged.root));
+    return reports.get(key);
+  };
+  /** Checks the skills about to be shown, one at a time, so the screen can say which. */
+  async function check() {
+    begin('Checking', `Checked ${candidates.length === 1 ? '1 skill' : `${candidates.length} skills`}`);
+    for (const [index, candidate] of candidates.entries()) {
+      retitle(`Checking ${index + 1} of ${candidates.length}: ${candidate.name || candidate.folder}`);
+      await breathe();
+      reportOf(candidate);
+    }
+    finish();
+  }
+
   try {
     look();
+    await check();
   } catch (error) {
     staged.cleanup();
     throw error;
@@ -112,13 +136,14 @@ export async function openSource(input, flags = {}) {
     return names;
   }
 
-  function describe(candidate, all) {
-    const report = inspect(candidate, flags.as, staged.root);
+  function describe(candidate, all, saved) {
+    const report = reportOf(candidate);
     const missing = source.type === 'github-file'
       ? referencedFiles(header(candidate)).filter((file) => !fs.existsSync(path.join(candidate.dir, file))) : [];
     return {
       id: idOf(candidate), name: report.name || candidate.folder, description: candidate.description,
       includes: contents(report.files), license: report.license, scripts: report.scripts, hosts: report.hosts,
+      findings: report.findings, permissions: report.permissions, known: knownAs(saved, candidate, source),
       // A name that cannot be used is solved on screen by choosing another.
       problems: report.problems.filter((p) => !p.includes('not a usable name')), missing, mentions: mentions(candidate, all),
     };
@@ -127,10 +152,11 @@ export async function openSource(input, flags = {}) {
   function data() {
     // A cloned source shows every skill it holds, without another download.
     const all = source.type === 'github-file' ? candidates : discover(staged.root);
-    const skills = candidates.map((candidate) => describe(candidate, all));
+    const saved = savedSkills(home());
+    const skills = candidates.map((candidate) => describe(candidate, all, saved));
     return {
       label: labelOf(original), skills, picked, note,
-      destination: flags.here ? 'project' : 'library', builtin: Boolean(flags.builtin), project: Boolean(target),
+      destination: flags.here ? 'project' : flags.both ? 'both' : 'library', builtin: Boolean(flags.builtin), project: Boolean(target),
       canSwitch: original.type === 'github-file' && !expanded, fileOnly: source.type === 'github-file',
       canExpand: !expanded && original.type !== 'local' && (source.type === 'github-file' || all.length > candidates.length),
       others: source.type === 'github-file' ? 0 : all.length - candidates.length,
@@ -152,6 +178,7 @@ export async function openSource(input, flags = {}) {
       await change(source.type === 'github-file' ? original.folder : original);
       note = '';
       look();
+      await check();
       return data();
     },
     async expand() {
@@ -159,6 +186,7 @@ export async function openSource(input, flags = {}) {
       if (source.type === 'github-file') await change(original.folder);
       expanded = true;
       look();
+      await check();
       // The skills already chosen stay chosen in the full list.
       const kept = candidates.filter((c) => before.includes(c.name)).map(idOf);
       return { ...data(), picked: kept.length ? kept : null };
@@ -177,12 +205,18 @@ export async function openSource(input, flags = {}) {
     },
     /** Saves the chosen skills. Everything is checked first, so a choice is never half saved. */
     async save({ destination, ids, resolved = {}, plan: wanted = null }) {
+      const library_ = destination !== 'project';
+      if (destination === 'both' && !target) fail('There is no project here to add to.');
+      const saved_ = library_ ? savedSkills(home()) : [];
       const plan = ids.map((id) => {
         const candidate = find(id);
         const answer = resolved[id] || {};
         const report = inspect(candidate, answer.as || flags.as, staged.root);
         if (report.problems.length) fail(`${report.name || candidate.folder}: ${report.problems.join(' ')}`);
-        if (destination === 'project') return { candidate, report };
+        if (!library_) return { candidate, report };
+        const found = knownAs(saved_, candidate, source);
+        // Saved already: kept as it is, unless another name was typed.
+        if (found?.state === 'same' && !answer.as && !answer.replace) return { candidate, report: { ...report, name: found.name }, already: true };
         const replace = answer.replace || flags.replace;
         const existing = itemsIn(home()).find((i) => i.name === report.name || i.folder === report.name) || null;
         if (existing?.kind === 'doc') fail(`"${report.name}" is a doc. Choose another name.`);
@@ -190,13 +224,17 @@ export async function openSource(input, flags = {}) {
         return { candidate, report, existing };
       });
       if (new Set(plan.map((p) => p.report.name)).size !== plan.length) fail('Two of these skills have the same name.');
-      const indexed = destination === 'library' && !flags['no-index'];
+      const indexed = library_ && !flags['no-index'];
       // A category is made before anything is saved, so a skill never points at a missing one.
       const categoryId = indexed && wanted?.category
         ? (wanted.category.create ? addCategory(home(), wanted.category.create) : wanted.category.id) : null;
       const saved = [];
-      for (const { candidate, report, existing } of plan) {
+      for (const { candidate, report, existing, already } of plan) {
         const { name } = report;
+        if (already) {
+          saved.push({ name, status: 'already' });
+          continue;
+        }
         if (destination === 'project') {
           if (!target) fail('There is no project here to add to.');
           const { result } = installHere(target, candidate, report, source, staged, { force: flags.force });

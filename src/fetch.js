@@ -1,9 +1,10 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { summarize } from './catalog.js';
 import { downloadSkillFile } from './github.js';
+import { scanSkill } from './security.js';
 import { fail, frontmatter, isInside, isSafeName, listFiles, readText } from './util.js';
 
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
@@ -114,24 +115,75 @@ export function parseSource(input, cwd = process.cwd()) {
   return fail(`Cannot read "${raw}". Use owner/repo, a repository address, a folder or an "npx skills add" command.`);
 }
 
+const GIT_TIMEOUT = 180000;
+const gitOptions = () => ({ shell: false, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } });
+
 export function git(args, options = {}) {
-  const result = spawnSync('git', args, {
-    encoding: 'utf8', shell: false, timeout: 180000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, ...options,
-  });
+  const result = spawnSync('git', args, { encoding: 'utf8', timeout: GIT_TIMEOUT, ...gitOptions(), ...options });
   if (result.error) fail(`Git could not run: ${result.error.message}`);
   if (result.status !== 0) fail(`Git failed: ${(result.stderr || '').trim().split('\n').pop()}`);
   return result.stdout.trim();
 }
 
+// One way to give up for each download under way.
+const running = new Set();
+
+/** Stops git and the helpers it started. */
+function stop(child) {
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+  else child.kill();
+}
+
+/** For Ctrl+C: ends downloads that are still running, so their folders are removed. */
+export const cancelDownloads = () => running.forEach((abort) => abort('the download was cancelled.'));
+
+/** Like git(), without holding the process, so a screen can keep moving during a download. */
+function gitInBackground(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, { ...gitOptions(), stdio: ['ignore', 'ignore', 'pipe'] });
+    let errors = '';
+    let settled = false;
+    let timer;
+    let abort;
+    const end = (problem) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      running.delete(abort);
+      if (problem === null) resolve();
+      else {
+        try { fail(problem); } catch (error) { reject(error); }
+      }
+    };
+    // A helper that outlives the kill can hold the pipe open, so the pipe is dropped, not waited for.
+    abort = (why) => {
+      stop(child);
+      child.stderr.destroy();
+      child.unref();
+      end(`Git failed: ${why}`);
+    };
+    running.add(abort);
+    timer = setTimeout(() => abort('the download took too long.'), GIT_TIMEOUT);
+    child.stderr.on('data', (chunk) => { errors = `${errors}${chunk}`.slice(-4000); });
+    child.on('error', (error) => end(`Git could not run: ${error.message}`));
+    child.on('close', (code) => end(code === 0 ? null : `Git failed: ${errors.trim().split('\n').pop()}`));
+  });
+}
+
 /** Downloads (or points at) the source. Call cleanup() when finished. */
-export function stage(source) {
+export async function stage(source) {
   if (source.type === 'local') return { root: source.location, commit: null, cleanup: () => {} };
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'voidspell-'));
-  const cleanup = () => fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
+  const cleanup = () => {
+    try {
+      fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Left in the system's temporary folder.
+    }
+  };
   try {
     const repo = path.join(temporary, 'repo');
-    git(['-c', 'core.symlinks=false', '-c', 'core.autocrlf=false', 'clone', '--depth', '1', '--quiet',
+    await gitInBackground(['-c', 'core.symlinks=false', '-c', 'core.autocrlf=false', 'clone', '--depth', '1', '--quiet',
       ...(source.ref ? ['--branch', source.ref] : []), '--', source.location, repo]);
     return { root: repo, commit: git(['-C', repo, 'rev-parse', 'HEAD']), cleanup };
   } catch (error) {
@@ -143,7 +195,7 @@ export function stage(source) {
 /** Puts the single downloaded SKILL.md into a temporary folder named like the one it came from. */
 export async function stageFile(source, options = {}) {
   const gitFallback = async () => {
-    const repo = stage({ type: 'git', location: `https://github.com/${source.owner}/${source.repo}.git`, ref: source.ref });
+    const repo = await stage({ type: 'git', location: `https://github.com/${source.owner}/${source.repo}.git`, ref: source.ref });
     try {
       const file = path.join(repo.root, source.file);
       if (!isInside(repo.root, file) || !fs.existsSync(file)) fail(`${source.file} is not in that repository.`);
@@ -216,14 +268,18 @@ export function inspect(candidate, as, root) {
     }
   }
   if (files.length > MAX_FILES || bytes > MAX_BYTES) problems.push(`Too large: ${files.length} files, ${Math.round(bytes / 1024)} KB.`);
-  const scripts = files.filter((f) => /\.(py|sh|bash|ps1|js|mjs|cjs|ts|rb|exe|bat|cmd)$/i.test(f) || /(^|\/)scripts\//.test(f));
+  // Nothing over the size limit is read any further.
+  const { findings, programs, permissions } = problems.some((p) => p.startsWith('Too large'))
+    ? { findings: [], programs: [], permissions: null } : scanSkill(candidate.dir, files);
+  const scripts = files.filter((f) => programs.includes(f)
+    || /\.(py|sh|bash|ps1|js|mjs|cjs|ts|rb|php|pl|exe|bat|cmd)$/i.test(f) || /(^|\/)scripts\//.test(f));
   const repository = root && path.resolve(root) !== path.resolve(candidate.dir)
     && fs.readdirSync(root).find((f) => LICENSE.test(f) && fs.statSync(path.join(root, f)).isFile());
   const own = files.find((f) => LICENSE.test(f)) || frontmatter(readText(path.join(candidate.dir, 'SKILL.md'))).license;
   // "LICENSE-some-project" covers borrowed material, so the source's own license is named too.
   const partial = own && /(licen[cs]e|copying)[-_]/i.test(own);
   const license = [own, (!own || partial) && repository && `${repository} (for the whole source)`].filter(Boolean).join(', ') || null;
-  return { name, files, bytes, scripts, hosts: [...hosts].sort(), license, problems };
+  return { name, files, bytes, scripts, hosts: [...hosts].sort(), license, problems, findings, permissions };
 }
 
 /** Picks the requested skills; returns null when the user still has to choose. */

@@ -1,6 +1,7 @@
 /** Your own items, categories, filters, presets and the palette. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +9,7 @@ import { setupCommands, validatePreset } from '../src/presets.js';
 import { parseQuery, search } from '../src/query.js';
 import { suggestCategory } from '../src/suggest.js';
 import { COMMANDS } from '../src/help.js';
-import { copiedState, createState, menuEntries, reduce, refresh, render, VIEWS, visible } from '../src/ui/palette.js';
+import { copiedState, createState, menuEntries, previewOf, reduce, refresh, render, VIEWS, visible } from '../src/ui/palette.js';
 import { SELECTION, SHADES, theme, usesWinpty } from '../src/ui/theme.js';
 import { exists, read, repo, sandbox, write } from './helpers.js';
 
@@ -24,7 +25,7 @@ test('create a skill and a doc, then reuse them in a second project', () => {
   const second = folder('project');
   assert.equal(runIn(second, ['add', 'my-table', 'house-style', 'react-icons']).code, 0);
   assert.ok(exists(second, '.agent', 'docs', 'house-style', 'house-style.md'));
-  const guide = read(second, '.agent', 'ARCHITECTURE.md');
+  const guide = read(second, '.agent', 'SKILL-GUIDE.md');
   assert.match(guide, /## Reference docs/);
   assert.match(guide, /`docs\/react-icons\/react-icons\.md`/);
   assert.match(guide, /## Installed skills \(1\)/);
@@ -183,7 +184,7 @@ test('the project guide groups skills, lists stacks and collections, and writes 
   const { library, project, ok } = world();
   setCatalog(library, (c) => { c.categories.find((x) => x.id === 'web-ui').group = 'Design'; });
   ok('add', 'react-best-practices');
-  const guide = read(project, '.agent', 'ARCHITECTURE.md');
+  const guide = read(project, '.agent', 'SKILL-GUIDE.md');
   assert.match(guide, /### Design\n\n#### Web UI/);
   assert.match(guide, /## By stack[\s\S]*\| `react` \| `react-best-practices` \|/);
   assert.match(guide, /## Collections[\s\S]*`react-ui`.*1 of 1 skills/);
@@ -916,4 +917,25 @@ test('/ change a collection: mark the skills, then add or take out only those', 
   assert.match(screen(box.state), /Take testing out of both\? They stay in the library\./);
   box.press('return');
   assert.deepEqual(box.state.effect, { type: 'drop', names: ['testing'], collection: 'both' });
+});
+
+test('palette preview: switch files and wrap long lines', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-preview-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), `- ${'word '.repeat(30)}end`);
+  fs.writeFileSync(path.join(dir, 'more.md'), 'second file');
+  const item = { name: 'x', kind: 'skill', dir, category: 'c', tags: [] };
+  const load = (current, index) => previewOf(current, index, 40);
+  const start = createState({ categories: [{ id: 'c', title: 'C' }], items: [item] });
+  const press = (state, name, text) => reduce(state, name ? { name } : {}, text, load);
+  const open = press(start, 'right');
+  assert.deepEqual(open.files, ['SKILL.md', 'more.md']);
+  assert.ok(open.preview.length > 1 && open.preview.every((l) => l.length <= 40));
+  assert.ok(open.preview[1].startsWith('  word'), 'the indent is kept');
+  assert.ok(open.preview.at(-1).endsWith('end'), 'nothing is cut');
+  assert.deepEqual(press(open, 'tab').preview, ['second file']);
+  assert.equal(press(press(open, 'tab'), 'tab').file, 0);
+  assert.equal(press(open, null, '2').file, 1);
+  assert.equal(press(open, null, '9').file, 0);
+  assert.match(render(open, { rows: 12, width: 60, colors: theme({}, 1) }).join('\n'), /›1 SKILL\.md {3}2 more\.md/);
 });

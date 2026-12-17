@@ -101,7 +101,7 @@ export function keyLine(parts, width, colors) {
  * `reduce` handles a key. When it leaves `state.effect`, `perform` carries it out; keys
  * pressed meanwhile are dropped, so they cannot act on a screen that was not yet visible.
  */
-export function runScreen({ state: initial, reduce, perform, render }) {
+export function runScreen({ state: initial, reduce, perform, render, cancel = () => {} }) {
   const { stdin, stdout } = process;
   let state = initial;
   let busy = false;
@@ -134,9 +134,15 @@ export function runScreen({ state: initial, reduce, perform, render }) {
     const work = async () => {
       busy = true;
       draw();
-      // Let the screen appear before work that holds the process, such as a Git download.
+      // Let the screen appear before work that holds the process, such as copying files.
       await new Promise((done) => setTimeout(done, 20));
-      state = await perform(state);
+      // Redrawn while waiting, so progress moves. Work that never yields simply keeps one frame.
+      const ticker = setInterval(() => { if (!over) draw(); }, 100);
+      try {
+        state = await perform(state);
+      } finally {
+        clearInterval(ticker);
+      }
       if (over) return;
       settle();
       // Keys that arrived during the work are read now, while they are still ignored.
@@ -144,7 +150,10 @@ export function runScreen({ state: initial, reduce, perform, render }) {
     };
     function onKey(text, key) {
       if (busy) {
-        if (key?.ctrl && key.name === 'c') leave(() => resolve({ ...state, done: { action: 'quit' } }));
+        if (key?.ctrl && key.name === 'c') {
+          cancel();
+          leave(() => resolve({ ...state, done: { action: 'quit' } }));
+        }
         return;
       }
       try {

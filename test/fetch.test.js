@@ -81,7 +81,7 @@ test('scripts need 1, and a used name needs a choice', () => {
   box.press('return');
   assert.equal(box.press('return').step, 'confirm');
   assert.equal(box.press('return').effect, null, 'Enter alone does not accept scripts');
-  assert.match(screen(box.page), /scripts\/run\.py[\s\S]*Press 1/);
+  assert.match(screen(box.page), /scripts\/run\.py[\s\S]*1 save anyway/);
   assert.equal(box.number(1).step, 'clash');
   assert.match(screen(box.page), /already in your library[\s\S]*1 +Replace it[\s\S]*2 +Save under another name/);
   box.number(2);

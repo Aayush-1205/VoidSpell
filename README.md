@@ -92,13 +92,13 @@ Your project now has:
 
 ```text
 .agent/
-├── ARCHITECTURE.md      # the guide: which skill to use when
+├── SKILL-GUIDE.md        # the guide: which skill to use when
 ├── skills/<name>/       # the copied skills
 ├── docs/<name>/         # copied reference docs
 └── skills.lock.json     # what was copied, used to detect changes
 ```
 
-Point your agent at `.agent/ARCHITECTURE.md`, for example from its rules file. If your project already has its own `.agent/ARCHITECTURE.md`, the guide is written to `.agent/SKILLS.md` instead.
+Point your agent at `.agent/SKILL-GUIDE.md`, for example from its rules file. If your project already has its own `.agent/SKILL-GUIDE.md`, the guide is written to `.agent/SKILLS.md` instead. Earlier versions named the guide `ARCHITECTURE.md`; it is replaced the next time skills change, so update any rules file that points to it.
 
 Later, see whether your copies are current, and update them:
 
@@ -120,7 +120,13 @@ Skills are plain folders, so any agent that can read files in your project can u
 | An agent with a rules file, such as `AGENTS.md` | Copy to the default `.agent/` folder and add the line below to that file |
 
 ```text
-Before a task, read .agent/ARCHITECTURE.md and use the skill it points to.
+Before a task, read .agent/SKILL-GUIDE.md and use the skill it points to.
+```
+
+An agent can also use a skill it has not added. This works in a project with no skills yet; add this line to the rules file:
+
+```text
+Run "voidspell search <words>" to find a skill, then "voidspell read <name>" to read it. Add it only if you need it for ongoing work.
 ```
 
 ## The command palette
@@ -159,7 +165,7 @@ Press `/` for the list of every command. Choosing one does it right there: it as
 | `Tab` | Next category; after the last one, all categories |
 | `←` | Back to all categories |
 | `Shift+Tab` | Next view: Library, Favorites, My items, Collections, Installed |
-| `→` | Preview |
+| `→` | Preview; `Tab` or `1`–`9` opens the other files |
 | `Enter` | Review, then add to this project (or apply a collection) |
 | `Ctrl+A` | Actions menu: put in a category, add to a collection, favorite |
 | `Ctrl+G` | Put the highlighted or selected items in a category, or make a new one |
@@ -183,7 +189,7 @@ In the list, `●` marks selected items, `✓` items already in this project and
  VoidSpell  ›  ✔ Copied 2 items
 ────────────────────────────────────────────────────────────────────────────
  In     my-project\.agent
- Guide  ARCHITECTURE.md lists what is installed
+ Guide  SKILL-GUIDE.md lists what is installed
 
   ✔ api-design                      added
   ✔ server-development              added
@@ -313,6 +319,7 @@ voidspell search table tag:react source:mine
 | `group:` | A category group, such as `design` or `tools` |
 | `collection:` | A collection (preset) name |
 | `needs:` | `python`, `bash`, `node` |
+| `text:` | a word inside any of the skill's files, e.g. `text:keyset`; the command line also says which files |
 
 The same text works in the palette's search box.
 
@@ -382,6 +389,7 @@ Run `voidspell help` to see every command and option.
 | `voidspell` | Open the command palette |
 | `voidspell search [words] [filters]` | Find skills and docs |
 | `voidspell show <name>` | Read about one item |
+| `voidspell read <name> [file]` | Read its text without adding |
 | `voidspell add <name...> [--category <c>] [--all]` | Copy into this project |
 | `voidspell update [name...] [--check]` | Bring project copies up to date |
 | `voidspell remove <name...>` | Remove copies from this project |
@@ -423,6 +431,8 @@ Other questions in the terminal are answered with `1` for yes, or `Enter` for no
 - **Nothing runs on its own.** Copying and fetching never run a skill's scripts. Only collection setup runs commands, after you confirm.
 - **Collections cannot hide commands.** They can name npm packages and shadcn components only.
 - **Writes stay inside your project**, including through links.
+- **Fetching the same skill twice saves nothing new.** VoidSpell compares source and content, and says when your copy is older. `5` on the preview, or `--both`, saves to your library and adds to the project.
+- **Fetched skills are checked for risky text**, such as instructions to ignore earlier ones, downloads piped into a shell, reads of private keys, hidden characters and hooks. High findings need `1` on screen, and `--yes` skips the skill unless `--force` is added. These are pattern checks: they can flag harmless advice and miss a disguised attack.
 - **Read skills before trusting them.** An agent follows what a skill says.
 
 ## Common questions

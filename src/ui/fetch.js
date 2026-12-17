@@ -2,24 +2,50 @@
  * The fetch screens: choose, preview, read, save. State and drawing are pure.
  * Choices are numbers; Enter, Esc, Tab, Space and the arrows keep their usual meaning.
  */
+import { describeKnown } from '../known.js';
+import { track } from '../progress.js';
+import { describeFinding, isHigh } from '../security.js';
 import { isSafeName, UserError } from '../util.js';
 import { clamp, count, fit, header, keyLine, roles, windowed, wrap } from './screen.js';
 
 const BACK = ['escape', 'left', 'backspace'];
 
 /** The first screen, which asks for the download. */
-export const fetchStart = (input) => ({ step: 'loading', input, saved: [], effect: { type: 'open', input } });
+export const fetchStart = (input) => ({ step: 'loading', input, saved: [], progress: [], effect: { type: 'open', input } });
 
-function openPage(data, extra = {}) {
+// Work that can take a while, so the screen shows its steps instead of standing still.
+const SLOW = new Set(['open', 'switch', 'expand']);
+const FRAMES = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
+
+/** The steps so far: finished ones with their time, the current one with a spinner. */
+function progressLines(page, width, { ok, accent, hint }, now) {
+  const seconds = (ms) => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+  const steps = page.progress || [];
+  if (!steps.length) return [hint(fit(`Downloading ${page.input} …`, width))];
+  return steps.map((step) => {
+    const mark = step.to ? ok('✔') : accent(FRAMES[Math.floor(now / 100) % FRAMES.length]);
+    const time = seconds((step.to || now) - step.from);
+    const text = fit(step.to ? step.done : step.doing, Math.max(1, width - time.length - 5));
+    return ` ${mark} ${text.padEnd(Math.max(0, width - time.length - 4))} ${hint(time)}`;
+  });
+}
+
+export function openPage(data, extra = {}) {
   const picked = data.picked || [];
   return {
     step: data.picked ? 'preview' : 'choose', data, ids: picked, ticked: picked, cursor: 0, resolved: {}, saved: [],
-    destination: data.destination, allowed: false, message: '', ...extra,
+    destination: data.destination, allowed: false, message: '', progress: [], ...extra,
   };
 }
 
 const selected = (page) => page.data.skills.filter((skill) => page.ids.includes(skill.id));
 const nameOf = (page, skill) => page.resolved[skill.id]?.as || skill.name;
+const highOf = (skill) => (skill.findings || []).filter(isHigh);
+const toLibrary = (destination) => destination !== 'project';
+/** Already saved under this name, and not being renamed. */
+const isSaved = (page, skill) => skill.known?.state === 'same' && !page.resolved[skill.id]?.as;
+/** Enter alone does not save these: scripts can run later, and flagged text steers an agent now. */
+const needsYes = (skill) => skill.scripts.length > 0 || highOf(skill).length > 0;
 
 /** The category every chosen skill was suggested for, if they agree. */
 function suggestedPlan(page) {
@@ -71,22 +97,22 @@ function resolveNext(page, destination) {
     const name = nameOf(page, skill);
     if (!isSafeName(name) || used.has(name)) return { ...page, step: 'rename', target: skill.id, pending: destination, text: '' };
     used.add(name);
-    if (destination === 'library' && page.data.taken[name] && !page.resolved[skill.id]?.replace) {
+    if (toLibrary(destination) && page.data.taken[name] && !page.resolved[skill.id]?.replace && !isSaved(page, skill)) {
       return { ...page, step: 'clash', target: skill.id, pending: destination };
     }
   }
   return {
     ...page, step: 'preview', pending: destination,
-    effect: { type: 'save', destination, ids: page.ids, resolved: page.resolved, plan: destination === 'library' ? page.plan : null },
+    effect: { type: 'save', destination, ids: page.ids, resolved: page.resolved, plan: toLibrary(destination) ? page.plan : null },
   };
 }
 
 function startSave(page, destination) {
-  if (destination === 'project' && !page.data.project) return { ...page, message: 'There is no project here to add to.' };
+  if (destination !== 'library' && !page.data.project) return { ...page, message: 'There is no project here to add to.' };
   const broken = selected(page).find((skill) => skill.problems.length);
   if (broken) return { ...page, message: `${broken.name} cannot be saved: ${broken.problems.join(' ')}` };
-  // Scripts can run code later, so Enter alone is not enough.
-  if (!page.allowed && selected(page).some((skill) => skill.scripts.length)) {
+  // What is saved already was accepted then; only new text needs the extra yes.
+  if (!page.allowed && selected(page).some((skill) => needsYes(skill) && !(toLibrary(destination) && isSaved(page, skill)))) {
     return { ...page, step: 'confirm', pending: destination };
   }
   return resolveNext(page, destination);
@@ -122,9 +148,12 @@ const STEPS = {
   },
   preview(page, name, text) {
     const { data } = page;
-    const go = (destination) => (destination === 'library' && data.indexed ? toSetup({ ...page, destination }) : startSave(page, destination));
+    const nothingNew = selected(page).every((skill) => isSaved(page, skill));
+    const go = (destination) => (toLibrary(destination) && data.indexed && !nothingNew
+      ? toSetup({ ...page, destination }) : startSave(page, destination));
     if (name === 'return') return go(page.destination);
     if (text === '1') return page.destination === 'library' ? startSave(page, 'project') : go('library');
+    if (text === '5' && page.destination !== 'both') return go('both');
     if (text === '2') return readFiles(page, page.ids[page.cursor]);
     if (text === '3' && data.canSwitch) return { ...page, effect: { type: 'switch' } };
     if (text === '4' && data.skills.length > 1) return { ...page, step: 'choose', cursor: 0, ticked: page.ids };
@@ -137,7 +166,8 @@ const STEPS = {
   confirm(page, name, text) {
     if (text === '1') return resolveNext({ ...page, allowed: true }, page.pending);
     if (BACK.includes(name)) return { ...page, step: 'preview' };
-    return name === 'return' ? { ...page, message: 'Press 1 to save a skill with scripts.' } : page;
+    if (text === '2') return readFiles(page, (selected(page).find(needsYes) || selected(page)[0]).id);
+    return name === 'return' ? { ...page, message: 'Press 1 to save after reading what is listed.' } : page;
   },
   clash(page, name, text) {
     const skill = page.data.skills.find((s) => s.id === page.target);
@@ -155,7 +185,7 @@ const STEPS = {
       const typed = page.text.replace(/-+$/, '');
       if (!isSafeName(typed)) return { ...page, message: 'Type a name using letters, digits and hyphens.' };
       const others = selected(page).filter((s) => s.id !== page.target).map((s) => nameOf(page, s));
-      const exists = page.pending === 'library' && page.data.taken[typed];
+      const exists = toLibrary(page.pending) && page.data.taken[typed];
       if (exists || others.includes(typed)) return { ...page, message: `"${typed}" is already used.` };
       return resolveNext({ ...page, resolved: { ...page.resolved, [page.target]: { as: typed } } }, page.pending);
     }
@@ -166,7 +196,7 @@ const STEPS = {
   },
   setup(page, name, text) {
     const picks = selected(page);
-    if (name === 'return') return startSave(page, 'library');
+    if (name === 'return') return startSave(page, page.destination);
     if (text === '1' && picks.length === 1) return { ...page, step: 'setup-name', target: picks[0].id, text: '' };
     if (text === '2') return { ...page, step: 'setup-category', cursor: 0 };
     if (text === '3') return { ...page, step: 'setup-collection', cursor: 0 };
@@ -272,7 +302,16 @@ export function fetchDriver(open) {
     },
     async save(page, effect) {
       const saved = await session.save(effect);
-      return { ...page, step: 'done', saved, savedTo: effect.destination, added: false };
+      const both = effect.destination === 'both';
+      const done = { ...page, step: 'done', saved, savedTo: both ? 'library' : effect.destination, added: false };
+      if (!both) return done;
+      // The library copy is already saved, so a problem here is shown on the result screen.
+      try {
+        return await run.project(done, { names: saved.map((s) => s.name) });
+      } catch (error) {
+        if (!(error instanceof UserError) && !error.code) throw error;
+        return { ...done, message: error.message };
+      }
     },
     async project(page, { names }) {
       const rows = session.addToProject(names);
@@ -289,12 +328,15 @@ export function fetchDriver(open) {
     async perform(page) {
       const { effect } = page;
       const calm = { ...page, effect: null, message: '' };
+      if (SLOW.has(effect.type)) track(page.progress);
       try {
         return await run[effect.type](calm, effect);
       } catch (error) {
         if (!(error instanceof UserError) && !error.code) throw error;
         // Without anything downloaded there is no screen to go back to.
         return effect.type === 'open' ? { ...calm, step: 'error', message: error.message } : { ...calm, message: error.message };
+      } finally {
+        track(null);
       }
     },
     close() {
@@ -304,19 +346,21 @@ export function fetchDriver(open) {
   };
 }
 
-const PLACE = { library: 'my library', project: 'this project' };
+const PLACE = { library: 'my library', project: 'this project', both: 'library and project' };
 const OUTCOME = {
-  saved: 'saved to your library', install: 'added to this project', update: 'updated in this project',
+  saved: 'saved to your library', already: 'already in your library', install: 'added to this project', update: 'updated in this project',
   current: 'already up to date', adopt: 'recorded', edited: 'kept: you edited it', conflict: 'kept: other files there',
 };
 
 function title(page) {
   if (page.step === 'done') {
     const kept = page.saved.every((s) => s.status === 'edited' || s.status === 'conflict');
+    if (page.saved.every((s) => s.status === 'already')) return '✔ Already saved';
     return kept ? 'Nothing was saved' : `✔ Saved ${count(page.saved.length, 'skill')}`;
   }
+  if (page.step === 'confirm') return selected(page).some((s) => highOf(s).length) ? 'Check before saving' : 'This has scripts';
   return {
-    loading: 'Fetch', error: 'Could not fetch', choose: 'Choose skills', confirm: 'This has scripts',
+    loading: 'Fetch', error: 'Could not fetch', choose: 'Choose skills',
     clash: 'Name already used', rename: 'New name', category: 'Move to category', setup: 'Before saving',
     'setup-name': 'Name', 'setup-category': 'Category', 'setup-category-new': 'New category',
     'setup-collection': 'Collection', 'setup-collection-new': 'New collection',
@@ -337,7 +381,7 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
   );
   const nameWidth = Math.max(4, Math.min(28, width - 8));
 
-  if (step === 'loading') return { lines: [hint(fit(`Downloading ${page.input} …`, width))], keys: [['ctrl+c quit', 0]] };
+  if (step === 'loading') return { lines: progressLines(page, width, { ok, accent, hint }, Date.now()), keys: [['ctrl+c quit', 0]] };
   if (step === 'error') {
     const lines = String(page.message).split('\n').flatMap((line) => wrap(line, width, 4));
     return { lines, keys: [['enter close', 0]] };
@@ -346,7 +390,8 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
     const mentioned = new Set(data.skills.filter((s) => page.ticked.includes(s.id)).flatMap((s) => s.mentions));
     const rows = data.skills.map((skill) => {
       const mark = page.ticked.includes(skill.id) ? '●' : '○';
-      const tag = mentioned.has(skill.name) && !page.ticked.includes(skill.id) ? '[mentioned] ' : '';
+      const have = { same: '[saved] ', copy: '[saved] ', update: '[update] ' }[skill.known?.state] || '';
+      const tag = `${have}${mentioned.has(skill.name) && !page.ticked.includes(skill.id) ? '[mentioned] ' : ''}`;
       return ` ${mark} ${fit(skill.name, nameWidth).padEnd(nameWidth)}  ${tag}${width >= 60 ? skill.description : ''}`;
     });
     return {
@@ -371,9 +416,17 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
     lines.push(...field('Includes', current.includes));
     lines.push(...field('License', current.license || 'none found'));
     if (current.scripts.length) lines.push(...field('Scripts', `${current.scripts.join(', ')} (these can run code)`, 2, warn));
+    const findings = current.findings || [];
+    if (findings.length) {
+      const high = highOf(current).length;
+      const total = [high && `${high} high`, findings.length - high && count(findings.length - high, 'note')].filter(Boolean).join(', ');
+      lines.push(...field('Risks', `${total}: ${describeFinding(findings[0])}`, 2, high ? warn : (t) => t));
+    }
+    if (current.permissions) lines.push(...field('Allows', current.permissions, 1));
     if (current.hosts.length) lines.push(...field('Web hosts', current.hosts.join(', '), 1));
     if (current.missing.length) lines.push(...field('Missing', current.missing.join(', '), 2, warn));
-    if (data.taken[nameOf(page, current)] && page.destination === 'library') {
+    if (current.known) lines.push(...field('Library', describeKnown(current.known), 2, current.known.state === 'same' ? (t) => t : warn));
+    if (data.taken[nameOf(page, current)] && toLibrary(page.destination) && current.known?.state !== 'same') {
       lines.push(...field('Note', 'This name is already used; you will be asked what to do.', 2, warn));
     }
     const unpicked = current.mentions.filter((name) => !picks.some((s) => s.name === name));
@@ -383,26 +436,35 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
     if (data.note) lines.push(...wrap(data.note, width, 2).map((line) => hint(line)));
     lines.push(hint(fit(' Read it before using: agents follow what a skill says.', width)));
     const other = page.destination === 'library' ? 'project' : 'library';
+    const place = page.destination === 'both' ? 'my library only' : `${PLACE[other]} instead`;
     const more = data.skills.length > 1 ? '4 choose skills'
       : data.canExpand ? `4 more skills${data.others ? ` (${data.others})` : ''}` : null;
     return {
       lines,
       keys: [
-        ['2 read files', 0], data.canSwitch && [data.fileOnly ? '3 whole folder' : '3 SKILL.md only', 1],
+        data.project && page.destination !== 'both' && ['5 save to both', 0], ['2 read files', 0], data.canSwitch && [data.fileOnly ? '3 whole folder' : '3 SKILL.md only', 1],
         more && [more, 2],
       ],
       more: [
-        [`enter save to ${PLACE[page.destination]}`, 0], data.project && [`1 ${PLACE[other]} instead`, 1],
+        [`enter save to ${PLACE[page.destination]}`, 0], data.project && [`1 ${place}`, 1],
         [page.fromChoose ? 'esc back' : 'esc cancel', 0],
       ],
     };
   }
   if (step === 'confirm') {
-    const lines = selected(page).filter((s) => s.scripts.length)
-      .flatMap((s) => field(fit(s.name, 10), s.scripts.join(', '), 3));
+    const flagged = selected(page).filter(needsYes);
+    const found = flagged.flatMap((s) => highOf(s).map((f) => fit(` ${s.name}: ${describeFinding(f)}`, width)));
+    const scripts = flagged.filter((s) => s.scripts.length).flatMap((s) => field(fit(s.name, 10), s.scripts.join(', '), 2));
+    const why = wrap(found.length
+      ? 'An agent follows what a skill says. Read the flagged lines first. These are pattern matches and can be wrong.'
+      : 'Scripts can run code when an agent uses the skill. Nothing runs while saving.', width, 3);
+    // The explanation and the count of hidden lines stay, however many findings there are.
+    const space = Math.max(1, room - scripts.length - why.length - 2);
+    const shown = found.length > space
+      ? [...found.slice(0, space - 1), ` … and ${found.length - space + 1} more`] : found;
     return {
-      lines: [...lines, '', ...wrap('Scripts can run code when an agent uses the skill. Nothing runs while saving.', width, 3)],
-      keys: [['1 save anyway', 0], ['esc back', 0]],
+      lines: [...shown.map(warn), ...scripts, '', ...why],
+      keys: [['1 save anyway', 0], ['2 read files', 0], ['esc back', 0]],
     };
   }
   if (step === 'clash') {
@@ -438,7 +500,7 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
     return {
       lines,
       keys: [picks.length === 1 && ['1 rename', 1], ['2 category', 0], ['3 collection', 1]],
-      more: [['enter save to my library', 0], ['esc back', 0]],
+      more: [[`enter save to ${PLACE[page.destination]}`, 0], ['esc back', 0]],
     };
   }
   if (step === 'setup-category' || step === 'setup-collection') {
@@ -482,14 +544,17 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
   };
 }
 
-export function renderFetch(page, { columns = 80, rows = 24 } = {}, given) {
+export function renderFetch(page, { columns = 80, rows = 24, now = Date.now() } = {}, given) {
   const width = Math.max(20, columns - 2);
   const colors = roles(given);
   const { rule, warn, ok } = colors;
   const line = rule('─'.repeat(width));
-  const head = [header(title(page), width, colors), line];
+  const head = [header(SLOW.has(page.effect?.type) ? 'Fetch' : title(page), width, colors), line];
   // Room is what the two header lines and a three line footer leave.
-  const { lines, keys, more } = body(page, { width, room: Math.max(1, rows - 5) }, colors);
+  const busy = SLOW.has(page.effect?.type);
+  const { lines, keys, more } = busy
+    ? { lines: progressLines(page, width, colors, now), keys: [['ctrl+c quit', 0]] }
+    : body(page, { width, room: Math.max(1, rows - 5) }, colors);
   // The main actions come first, the rest below them.
   const footer = [line, ...[more, keys].filter((parts) => parts?.some(Boolean)).map((parts) => keyLine(parts, width, colors))];
   if (page.message && page.step !== 'error') {
