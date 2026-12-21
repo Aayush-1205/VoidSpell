@@ -6,7 +6,8 @@ import {
   findCategory, itemsIn, KINDS, kindDir, library, loadCatalog, loadSources, readMeta, requireItem, requireMaintainer, rootOf,
   saveCatalog, saveSources, summarize, UNCATEGORIZED, writeArchitecture,
 } from './catalog.js';
-import { choose, discover, git, inspect, parseSource, stage, stageFile } from './fetch.js';
+import { readAs } from './link.js';
+import { choose, discover, git, inspect, parseSource, placeFileLink, stage, stageFile } from './fetch.js';
 import { referencedFiles } from './github.js';
 import { changedLines, describeFinding, isHigh, scanSkill } from './security.js';
 import { suggestCategory } from './suggest.js';
@@ -154,6 +155,8 @@ export async function fetchCommand(args, flags) {
   let input = args.join(' ');
   if (!input && interactive()) input = await ask('Paste a link, owner/repo or "npx skills add" command: ');
   let source = parseSource(input);
+  const rewritten = readAs(input);
+  if (rewritten) say(`Reading as ${rewritten.to}`);
   if (flags.folder && source.type === 'github-file') source = source.folder;
   const where = chooseDestination(flags);
   // Found before anything is saved, so --both cannot stop half way for want of a project.
@@ -168,6 +171,16 @@ export async function fetchCommand(args, flags) {
         say(`It mentions files that were not downloaded: ${clean(mentioned.join(', '))}`);
         say('To include them, run the same command with --folder.');
       }
+    }
+    if (source.viaFile) {
+      const placed = placeFileLink(staged.root, source);
+      // Taking a whole skill is more than a link to one file asked for, so it is never done silently.
+      if (!flags.folder && (flags.yes || !interactive())) {
+        fail(`${placed.message} Run again with --folder to take the whole skill, or link to the skill's folder.`);
+      }
+      if (!flags.folder && !(await confirm(`${placed.message} Continue?`, flags))) fail('Nothing saved.');
+      say(placed.message);
+      source = placed.source;
     }
     const candidates = discover(staged.root, source.subpath);
     const wanted = [...source.skills, ...(flags.skill ? flags.skill.split(',') : [])];

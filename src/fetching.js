@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { addCategory, findCategory, itemsIn, library, requireItem } from './catalog.js';
 import { copy } from './copy.js';
-import { choose, discover, inspect, parseSource } from './fetch.js';
+import { choose, discover, inspect, parseSource, placeFileLink } from './fetch.js';
+import { readAs } from './link.js';
 import { referencedFiles } from './github.js';
 import { resolveTarget } from './install.js';
 import { knownAs, savedSkills } from './known.js';
@@ -52,12 +53,13 @@ function labelOf(source) {
 }
 
 export async function openSource(input, flags = {}) {
-  const original = parseSource(input);
+  let original = parseSource(input);
+  const rewritten = readAs(input);
   let source = flags.folder && original.type === 'github-file' ? original.folder : original;
   begin(`Downloading ${labelOf(source)}`, 'Downloaded');
   let staged = await download(source);
   finish();
-  let note = '';
+  let note = rewritten ? `Reading as ${rewritten.to}` : '';
   let expanded = false;
 
   /** Replaces the download, keeping the old one if the new one fails. */
@@ -77,6 +79,14 @@ export async function openSource(input, flags = {}) {
     } catch (error) {
       note = `Only SKILL.md could be downloaded: ${error.message.split('\n')[0]}`;
     }
+  }
+
+  if (source.viaFile) {
+    // The screen that follows is where the person decides, so the whole skill is shown rather than guessed at.
+    const placed = placeFileLink(staged.root, source);
+    source = placed.source;
+    original = placed.source;
+    note = placed.message;
   }
 
   let candidates;

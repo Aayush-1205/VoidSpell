@@ -1,4 +1,5 @@
 /** Layout B: a search-first command palette. State and drawing are pure so they can be tested. */
+import { cleanLink } from '../link.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { entryFile } from '../catalog.js';
@@ -85,8 +86,14 @@ const BACK = ['escape', 'left', 'backspace'];
 const HELP_LINES = 120;
 
 /** A link, owner/repo, folder path or install command typed or pasted into the search box. */
-export const isSource = (query) => /^(https:\/\/|file:\/\/)\S+$|^(npx|bunx|pnpm|yarn) \S|^[A-Za-z]:\\\S|^[\w.-]+\/[\w.-]+(@[\w.-]+)?$/
-  .test(query.trim());
+const LINK = /^(https:\/\/|file:\/\/)\S+$|^(npx|bunx|pnpm|yarn) \S|^[A-Za-z]:\\\S|^[\w.-]+\/[\w.-]+(@[\w.-]+)?$/;
+// A pasted link in another spelling (no https://, <link>, Markdown, git clone, SSH) counts when it cleans up to one.
+export const isSource = (query) => {
+  const text = query.trim();
+  if (LINK.test(text)) return true;
+  const { link, notes } = cleanLink(text);
+  return notes.length > 0 && /^https:\/\//.test(link) && LINK.test(link);
+};
 
 /** What the actions menu offers for the chosen items, at the current step. */
 export function menuEntries(state) {

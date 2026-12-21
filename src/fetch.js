@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { summarize } from './catalog.js';
 import { downloadSkillFile } from './github.js';
+import { cleanLink } from './link.js';
 import { scanSkill } from './security.js';
 import { fail, frontmatter, isInside, isSafeName, listFiles, readText } from './util.js';
 
@@ -64,8 +65,10 @@ function githubFile(owner, repo, ref, file, skills) {
 
 /** Turns what the user typed into { type, location, ref, subpath, skills }. */
 export function parseSource(input, cwd = process.cwd()) {
-  const text = input.trim();
+  let text = input.trim();
   if (!text) fail('No source given.');
+  // A folder that exists is used as typed; anything else is tidied (quotes, Markdown, missing https://, …).
+  if (!fs.existsSync(path.resolve(cwd, text))) text = cleanLink(text).link;
   const command = /^(npx|bunx|pnpm|yarn|skills|add-skill)\s/.test(text) ? fromCommand(text) : null;
   if (!command && /^(npx|bunx|pnpm|yarn|skills|add-skill)\s/.test(text)) {
     fail('VoidSpell reads "npx skills add ..." commands only. It does not run other commands; give it the repository or folder instead.');
@@ -100,10 +103,16 @@ export function parseSource(input, cwd = process.cwd()) {
       if (!owner || !repo) fail(`Not a repository address: ${raw}`);
       if (kind && !['tree', 'blob'].includes(kind)) fail(`Use the repository or a folder address, not ${raw}`);
       if (kind && sub.at(-1) === 'SKILL.md') return githubFile(owner, repo, ref, sub.map(decodeSegment), skills);
-      const subpath = sub.map(decodeSegment).join('/');
+      let subpath = sub.map(decodeSegment).join('/');
+      // A link to some other file: the folder it sits in is searched upward for the skill it belongs to.
+      let viaFile;
+      if (kind === 'blob' && sub.length) {
+        viaFile = sub.at(-1);
+        subpath = sub.slice(0, -1).map(decodeSegment).join('/');
+      }
       if (ref && !SEGMENT.test(ref)) fail(`Unsupported branch name: ${ref}`);
       if (subpath.split('/').includes('..')) fail('The folder path cannot contain "..".');
-      return { type: 'git', location: `https://github.com/${owner}/${repo.replace(/\.git$/, '')}.git`, ref, subpath, skills };
+      return { type: 'git', location: `https://github.com/${owner}/${repo.replace(/\.git$/, '')}.git`, ref, subpath, skills, ...(viaFile ? { viaFile: decodeSegment(viaFile) } : {}) };
     }
     return { type: 'git', location: raw, skills };
   }
@@ -217,6 +226,37 @@ export async function stageFile(source, options = {}) {
 }
 
 /** Every folder with a SKILL.md (not looking inside a skill for more skills). */
+/**
+ * For a link to a file inside a skill: the skill that holds it. Looks in the file's folder, then each folder above it,
+ * never leaving the downloaded source. Returns the folder relative to the root, or null when no SKILL.md is above it.
+ */
+export function owningFolder(root, subpath = '') {
+  let dir = path.resolve(root, subpath || '.');
+  if (!isInside(root, dir) || !fs.existsSync(dir)) return null;
+  for (;;) {
+    if (fs.existsSync(path.join(dir, 'SKILL.md'))) return path.relative(root, dir).split(path.sep).join('/');
+    if (path.resolve(dir) === path.resolve(root)) return null;
+    dir = path.dirname(dir);
+  }
+}
+
+/** Says what a file link turned into, or stops when there is nothing to offer. */
+export function placeFileLink(root, source) {
+  const owner = owningFolder(root, source.subpath);
+  const where = [source.subpath, source.viaFile].filter(Boolean).join('/');
+  const file = path.resolve(root, source.subpath || '.', source.viaFile || '');
+  if (source.viaFile && (!isInside(root, file) || !fs.existsSync(file))) {
+    fail(`${where.replace(/[\u0000-\u001f\u007f]/g, '')} was not found in the repository (branch or tag: ${source.ref || 'default'}).`);
+  }
+  if (owner === null) {
+    fail(`${where} is a file, and no SKILL.md was found in its folder or the folders above it. Link to the skill's folder instead.`);
+  }
+  const { viaFile: rawFile, ...rest } = source;
+  const viaFile = String(rawFile).replace(/[\u0000-\u001f\u007f]/g, '');
+  const skill = owner || '(the top folder)';
+  return { source: { ...rest, subpath: owner }, owner, message: `${viaFile} is part of the skill in ${skill}, so the whole skill is offered.` };
+}
+
 export function discover(root, subpath = '') {
   const start = path.resolve(root, subpath || '.');
   if (!isInside(root, start) || !fs.existsSync(start)) fail(`Folder not found in the source: ${subpath}`);

@@ -364,6 +364,10 @@ You see what it is before anything is saved:
 
 ### Sources
 
+Links are tidied before they are read, so you can paste them as you found them: `github.com/owner/repo` without `https://`, `<link>`, a Markdown `[name](link)`, `git clone ...`, `git@github.com:owner/repo.git`, or a link ending in `?tab=...`, `#readme` or `/releases`. When a link was changed, VoidSpell says `Reading as ...` first. Nothing is run and nothing is signed in.
+
+A link to a file inside a skill, such as `.../skills/security-audit/AI-AND-LLM.md`, is read as that skill: VoidSpell finds the nearest `SKILL.md` above the file and offers the whole skill. On the command line add `--folder` to confirm; without it the command stops instead of taking more than the link named.
+
 A source can be `owner/repo`, `owner/repo@skill`, a GitHub or skills.sh address, another Git address starting with `https://`, a local folder, or an `npx skills add ...` command:
 
 ```powershell

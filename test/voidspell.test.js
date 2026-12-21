@@ -25,7 +25,7 @@ test('sources: accepted forms', () => {
 test('sources: other commands and unsafe input are refused', () => {
   for (const bad of [
     'npx some-other-tool init', 'npx skills remove x', 'npx skills add a/b && rm -rf /', '-upload-pack=x/y',
-    'https://user:token@github.com/a/b', 'owner/repo#--upload-pack=x', 'ext::sh -c x', 'git@github.com:a/b',
+    'https://user:token@github.com/a/b', 'owner/repo#--upload-pack=x', 'ext::sh -c x',
   ]) assert.throws(() => parseSource(bad), undefined, bad);
 });
 
