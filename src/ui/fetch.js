@@ -2,8 +2,10 @@
  * The fetch screens: choose, preview, read, save. State and drawing are pure.
  * Choices are numbers; Enter, Esc, Tab, Space and the arrows keep their usual meaning.
  */
+import { docNameOf } from '../docfile.js';
 import { applyRef, describeLink, parseSource, prepareSource } from '../fetch.js';
 import { readAs } from '../link.js';
+import { gatherFacts } from '../linkinfo.js';
 import { describeKnown } from '../known.js';
 import { track } from '../progress.js';
 import { describeFinding, isHigh } from '../security.js';
@@ -18,17 +20,19 @@ export const linkStart = (input, source, info = {}) => ({
 });
 
 /**
- * The first screen for a link: the check screen when the link was rewritten, names a file or may hide a branch with "/",
- * otherwise null (go straight to the download). Asks the remote about branches, so it is not pure.
+ * The first screen for a link: the check screen when the link was rewritten, names a file, may hide a branch with "/",
+ * or the owner or repository deserves a look (first time, look-alike name, fork, archived, new),
+ * otherwise null (go straight to the download). Asks the remote about branches and GitHub about the repository, so it is not pure.
  */
-export function checkLink(input, flags = {}) {
+export async function checkLink(input, flags = {}) {
   const parsed = parseSource(input);
   if (flags.yes || parsed.type !== 'git') return null;
   const rewritten = readAs(input);
   const ambiguous = parsed.split?.segments.length > 1 && !flags.ref;
-  if (!rewritten && !parsed.viaFile && !ambiguous) return null;
+  const facts = await gatherFacts(parsed.location);
+  if (!rewritten && !parsed.viaFile && !ambiguous && !facts?.attention) return null;
   const prepared = prepareSource(parsed, flags);
-  return linkStart(input, prepared.source, { commit: prepared.commit, checked: prepared.checked, rewritten: rewritten?.to });
+  return linkStart(input, prepared.source, { commit: prepared.commit, checked: prepared.checked, rewritten: rewritten?.to, facts });
 }
 
 /** What to download, from the person's answers on the check screen, on top of the command's own flags. */
@@ -43,7 +47,7 @@ const choice = (page) => ({ ref: page.link.source.ref, path: page.link.pathEdite
 export const fetchStart = (input) => ({ step: 'loading', input, saved: [], progress: [], effect: { type: 'open', input } });
 
 // Work that can take a while, so the screen shows its steps instead of standing still.
-const SLOW = new Set(['open', 'switch', 'expand']);
+const SLOW = new Set(['open', 'switch', 'expand', 'doc']);
 const FRAMES = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 
 /** The steps so far: finished ones with their time, the current one with a spinner. */
@@ -163,8 +167,23 @@ const STEPS = {
     if (name === 'return' || text === '1') return { ...page, step: 'loading', progress: [], effect: { type: 'open', input: page.input, link: choice(page) } };
     if (text === '2') return { ...page, step: 'link-ref', text: '' };
     if (text === '3') return { ...page, step: 'link-path', text: '' };
-    if (text === '4' || BACK.includes(name)) return { ...page, closed: true, cancelled: true };
+    const file = page.link.source.viaFile;
+    if (text === '4' && file) return { ...page, step: 'doc-name', text: '' };
+    if (text === (file ? '5' : '4') || BACK.includes(name)) return { ...page, closed: true, cancelled: true };
     return page;
+  },
+  'doc-name'(page, name, text, key) {
+    const file = page.link.source.viaFile;
+    if (name === 'escape') return { ...page, step: 'link' };
+    if (name === 'return') {
+      const chosen = page.text.replace(/-+$/, '') || docNameOf(file);
+      if (!isSafeName(chosen)) return { ...page, message: 'Type a name using letters, digits and hyphens.' };
+      return { ...page, effect: { type: 'doc', link: choice(page), name: chosen } };
+    }
+    return typing(page, name, text, key, false);
+  },
+  'doc-done'(page) {
+    return { ...page, closed: true };
   },
   'link-ref'(page, name, text, key) {
     if (name === 'escape') return { ...page, step: 'link' };
@@ -347,12 +366,16 @@ export function reduceFetch(page, key, text) {
 }
 
 /** Carries out what a screen asked for. `open` starts a fetch session. */
-export function fetchDriver(open) {
+export function fetchDriver(open, saveDoc) {
   let session = null;
   const run = {
     async open(page, effect) {
       session = await open(page.input, effect.link);
       return openPage(session.data());
+    },
+    async doc(page, effect) {
+      const saved = await saveDoc(page.input, effect.link, effect.name);
+      return { ...page, step: 'doc-done', saved: [{ name: saved.name, status: 'saved' }], savedTo: 'library', added: false };
     },
     async switch(page) {
       const data = await session.switchMode();
@@ -426,7 +449,7 @@ function title(page) {
   }
   if (page.step === 'confirm') return selected(page).some((s) => highOf(s).length) ? 'Check before saving' : 'This has scripts';
   return {
-    loading: 'Fetch', link: 'Check the link', 'link-ref': 'Branch or tag', 'link-path': 'Folder', error: 'Could not fetch', choose: 'Choose skills',
+    loading: 'Fetch', link: 'Check the link', 'doc-name': 'Save as a doc', 'doc-done': '✔ Saved a doc', 'link-ref': 'Branch or tag', 'link-path': 'Folder', error: 'Could not fetch', choose: 'Choose skills',
     clash: 'Name already used', rename: 'New name', category: 'Move to category', setup: 'Before saving',
     'setup-name': 'Name', 'setup-category': 'Category', 'setup-category-new': 'New category',
     'setup-collection': 'Collection', 'setup-collection-new': 'New collection',
@@ -550,13 +573,28 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
       ...field('Folder', info.folder),
       ...(info.file ? field('File', info.file) : []),
       ...field('Takes', info.takes, 2, accent),
+      ...(page.link.facts?.rows || []).flatMap(([label, value]) => field(label, value, label === 'About' ? 2 : 1, label === 'History' && !/before|fetched \d/.test(value) ? hint : (t) => t)),
     ];
-    const notes = info.notes.flatMap((note) => wrap(note, width - 3, 3).map((line, i) => ` ${i ? ' ' : warn('!')} ${line}`));
+    const notes = [...info.notes, ...(page.link.facts?.notes || [])].flatMap((note) => wrap(note, width - 3, 3).map((line, i) => ` ${i ? ' ' : warn('!')} ${line}`));
     const read = page.link.rewritten ? [` ${hint(fit(`Link read as ${page.link.rewritten}`, width - 1))}`] : [];
     return {
       lines: [fit('Is this what you meant?', width), '', ...rows, ...(notes.length ? ['', ...notes] : []), ...(read.length ? ['', ...read] : [])],
       keys: [['enter looks right', 0], ['2 change branch', 1], ['3 change folder', 1]],
-      more: [['4 cancel', 0]],
+      more: [...(info.file ? [['4 only this file, as a doc', 0]] : []), [`${info.file ? 5 : 4} cancel`, 0]],
+    };
+  }
+  if (step === 'doc-name') {
+    const file = page.link.source.viaFile;
+    return {
+      lines: [fit(`Save only ${file} as a doc. The skill around it is not taken.`, width), fit(`Name (Enter keeps "${docNameOf(file)}"):`, width), `› ${fit(`${page.text}▏`, width - 2)}`],
+      keys: [['enter save', 0], ['esc back', 0]],
+    };
+  }
+  if (step === 'doc-done') {
+    const [saved] = page.saved;
+    return {
+      lines: [` ${ok('✔')} Saved the doc "${saved.name}" to your library.`, '', ` ${hint(fit(`Use it in a project: voidspell add ${saved.name}`, width - 2))}`],
+      keys: [['enter close', 0]],
     };
   }
   if (step === 'link-ref' || step === 'link-path') {

@@ -2,6 +2,11 @@
 
 // Each row: [usage, short text, longer purpose, example]. The guide and README use the first two.
 export const COMMANDS = [
+  { group: 'Learn', rows: [
+    ['voidspell examples', 'See examples of every command',
+      'A readable list of ready-to-copy commands, grouped by what you want to do: finding skills, adding them, making your own, fetching from GitHub and keeping things healthy.',
+      'voidspell examples'],
+  ] },
   { group: 'Find and use skills', rows: [
     ['voidspell', 'Open the command palette',
       'Browse, search and organize everything on screen with menus. Press ? inside it for every key and what it does.',
@@ -58,7 +63,7 @@ export const COMMANDS = [
   ] },
   { group: 'Get new skills', rows: [
     ['voidspell fetch <source> [--here]', 'Download, review and save a skill',
-      'Takes a GitHub link, owner/repo, a git address, a local folder or a pasted "npx skills add" command; links are tidied first (quotes, Markdown, missing https://). In a terminal, a link that was rewritten or names a file is shown for you to confirm. --ref <branch> and --path <folder> set them yourself. You review it, then choose its category and collection. --here saves to this project only.',
+      'Takes a GitHub link, owner/repo, a git address, a local folder or a pasted "npx skills add" command; links are tidied first (quotes, Markdown, missing https://). In a terminal, a link that was rewritten or names a file is shown for you to confirm. --ref <branch> and --path <folder> set them yourself. --file saves only the one linked Markdown file, as a doc. You review it, then choose its category and collection. --here saves to this project only.',
       'voidspell fetch owner/repo@skill-name'],
     ['voidspell fetch --check | --update [skill...]', 'Check fetched skills for updates',
       '--check looks for newer versions of skills you fetched. --update brings them (or the named ones) up to date.',
@@ -96,6 +101,92 @@ const FETCH_OPTIONS = [
   ['--no-index', 'Do not add to the index'],
 ];
 
+/** Created by line shown at the foot of help and of the "/" list. */
+export const CREDIT = 'Created by Aayush';
+
+// Each group: [what you want to do, the command]. Real commands only: every line here runs as written.
+export const EXAMPLES = [
+  { group: 'Find and read', rows: [
+    ['Open the command palette', 'voidspell'],
+    ['Find skills whose text has both words', 'voidspell search table react'],
+    ['Narrow by tag, category or favorites', 'voidspell search table tag:react is:favorite'],
+    ['Search inside the files, not just the names', 'voidspell search text:backoff'],
+    ['Only the skills you made or fetched', 'voidspell search source:mine'],
+    ['See when a skill applies, and what it is not for', 'voidspell show git-workflow'],
+    ['Read a skill without adding it', 'voidspell read git-workflow'],
+    ['Read one file inside a skill', 'voidspell read git-workflow commits.md'],
+    ['Give an AI agent the list as data', 'voidspell search api --json'],
+  ] },
+  { group: 'Use skills in a project', rows: [
+    ['Copy skills into .agent/ with a guide for agents', 'voidspell add review-code git-workflow'],
+    ['Add every skill in one category', 'voidspell add --category planning --all'],
+    ['See what would happen first', 'voidspell add review-code --dry-run'],
+    ['Check which copies are out of date', 'voidspell update --check'],
+    ['Bring them up to date (your edits are kept)', 'voidspell update'],
+    ['Remove a copy from this project', 'voidspell remove gsap-core'],
+    ['Add a whole set in one step', 'voidspell collection apply node-api'],
+    ['Same, and install the npm packages it lists', 'voidspell collection apply gsap-animation --setup'],
+  ] },
+  { group: 'Make your own', rows: [
+    ['Start a new skill from a template', 'voidspell create my-table-rules --category frontend'],
+    ['Start a doc instead of a skill', 'voidspell create my-style-guide --doc'],
+    ['Import a folder or Markdown file you already have', 'voidspell create my-notes --from ./notes'],
+    ['Save a project copy you edited back to your library', 'voidspell create my-table-rules --from-project'],
+    ['Copy a built-in skill so you can edit it', 'voidspell fork design-taste-frontend'],
+    ['Tag it, pick a category, mark a favorite', 'voidspell label my-table-rules +react --category frontend --favorite'],
+    ['Only suggest a category', 'voidspell label my-table-rules --suggest'],
+    ['Make a category of your own', 'voidspell category add Data pipelines'],
+    ['Delete one of your own items', 'voidspell delete old-notes'],
+  ] },
+  { group: 'Collections', rows: [
+    ['List the sets, then look inside one', 'voidspell collection list'],
+    ['Make a set from a list of items', 'voidspell collection new my-stack --items api-design,database-design'],
+    ['Make a set from what this project already uses', 'voidspell collection new my-stack --from-project'],
+    ['Add or take out items', 'voidspell collection add my-stack review-code'],
+    ['Remove a set (its items stay)', 'voidspell collection delete my-stack'],
+  ] },
+  { group: 'Fetch from GitHub and elsewhere', rows: [
+    ['A whole repository, as you copied it', 'voidspell fetch https://github.com/owner/repo'],
+    ['Short form, one skill from a repository', 'voidspell fetch owner/repo@skill-name'],
+    ['A branch or tag (it can contain a slash)', 'voidspell fetch owner/repo --ref feature/x'],
+    ['A link to a folder of skills', 'voidspell fetch https://github.com/owner/repo/tree/main/skills'],
+    ['A link to one SKILL.md, taking its whole folder', 'voidspell fetch https://github.com/owner/repo/blob/main/skills/x/SKILL.md --folder'],
+    ['A link to a file inside a skill: the skill is found for you', 'voidspell fetch https://github.com/owner/repo/blob/main/skills/x/NOTES.md --folder'],
+    ['Keep only that one Markdown file, as a doc', 'voidspell fetch https://github.com/owner/repo/blob/main/skills/x/NOTES.md --file'],
+    ['Paste an install command (it is read, never run)', 'voidspell fetch "npx skills add owner/repo --skill skill-name"'],
+    ['Save to this project only', 'voidspell fetch owner/repo@skill-name --here'],
+    ['Save to your library and this project', 'voidspell fetch owner/repo@skill-name --both'],
+    ['Pick several skills from one source', 'voidspell fetch owner/repo --skill one,two'],
+    ['Rename it on the way in', 'voidspell fetch owner/repo@skill-name --as my-name'],
+    ['No screens, for scripts (skips risky skills)', 'voidspell fetch owner/repo@skill-name --yes'],
+    ['Check what you fetched for newer versions', 'voidspell fetch --check'],
+    ['Bring fetched skills up to date', 'voidspell fetch --update'],
+  ] },
+  { group: 'Health and setup', rows: [
+    ['Check libraries, categories and tools', 'voidspell doctor'],
+    ['Fix the index', 'voidspell doctor --fix'],
+    ['Type VoidSpell in any letter case (macOS, Linux)', 'voidspell setup'],
+    ['Skip online lookups about a repository', 'VOIDSPELL_OFFLINE=1 voidspell fetch owner/repo'],
+  ] },
+  { group: 'Inside the palette', rows: [
+    ['Open the list of commands, including these examples', '/'],
+    ['Every key and what it does', '?'],
+    ['Add, tag or move the selected items', 'ctrl+a'],
+    ['Look inside a skill, switch files with Tab or 1 to 9', 'right arrow'],
+    ['Fetch: paste a link in the search box', 'enter'],
+  ] },
+];
+
+/** The examples as lines of text, the same for the terminal and the palette. */
+export function exampleLines() {
+  return EXAMPLES.flatMap((g, index) => [
+    ...(index ? [''] : []), g.group.toUpperCase(),
+    ...g.rows.flatMap(([what, command]) => [`  ${what}`, `    ${command}`]),
+  ]);
+}
+
+export const examplesText = () => `VoidSpell examples\n\n${exampleLines().join('\n')}\n\nMore detail on each command: voidspell help\n\n${CREDIT}\n`;
+
 const WIDTH = 78;
 const wrap = (text, indent) => {
   const lines = [];
@@ -114,7 +205,7 @@ export function helpText() {
     ].join('\n')).join('\n\n');
     return `${g.group.toUpperCase()}\n${rows}`;
   }).join('\n\n');
-  return `VoidSpell - agent skills from your terminal\n\n${groups}\n\nOPTIONS\n${table(OPTIONS)}\n\nFETCH OPTIONS\n${table(FETCH_OPTIONS)}\n`;
+  return `VoidSpell - agent skills from your terminal\n\nNew here? Run "voidspell examples" (or press / in the palette and choose "See examples of every command") to see real commands you can copy.\n\n${groups}\n\nOPTIONS\n${table(OPTIONS)}\n\nFETCH OPTIONS\n${table(FETCH_OPTIONS)}\n\n${CREDIT}\n`;
 }
 
 export function helpMarkdown(heading = '###') {

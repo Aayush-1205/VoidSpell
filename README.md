@@ -366,9 +366,9 @@ You see what it is before anything is saved:
 
 Links are tidied before they are read, so you can paste them as you found them: `github.com/owner/repo` without `https://`, `<link>`, a Markdown `[name](link)`, `git clone ...`, `git@github.com:owner/repo.git`, or a link ending in `?tab=...`, `#readme` or `/releases`. When a link was changed, VoidSpell says `Reading as ...` first. Nothing is run and nothing is signed in.
 
-In a terminal, a link that was rewritten, names a file, or may hide a branch name containing `/` first shows what it was understood as (repository, branch, commit, folder, file and what will be taken). `1` or `Enter` accepts, `2` changes the branch, `3` changes the folder, `4` cancels. `--ref <branch>` and `--path <folder>` give the answer on the command line; with `--yes` the screen is skipped. VoidSpell asks the remote which branches exist, so `tree/feature/x/skills` is read as branch `feature/x`.
+In a terminal, a link that was rewritten, names a file, or may hide a branch name containing `/` first shows what it was understood as (repository, branch, commit, folder, file and what will be taken). `1` or `Enter` accepts, `2` changes the branch, `3` changes the folder, `4` cancels. For GitHub repositories the screen also shows the owner (person or organization), whether you have fetched from that owner before, and public facts read from `api.github.com` (stars, license, last update, size, description). It warns about an owner name very close to a well-known one, a fork, an archived or renamed repository, a very new one, and one not updated for two years. A first-time owner shows the screen too, so one `Enter` confirms it. Set `VOIDSPELL_OFFLINE=1` to skip these lookups; a `GH_TOKEN`, if set, goes only to `api.github.com`. `--ref <branch>` and `--path <folder>` give the answer on the command line; with `--yes` the screen is skipped. VoidSpell asks the remote which branches exist, so `tree/feature/x/skills` is read as branch `feature/x`.
 
-A link to a file inside a skill, such as `.../skills/security-audit/AI-AND-LLM.md`, is read as that skill: VoidSpell finds the nearest `SKILL.md` above the file and offers the whole skill. On the command line add `--folder` to confirm; without it the command stops instead of taking more than the link named.
+A link to a file inside a skill, such as `.../skills/security-audit/AI-AND-LLM.md`, is read as that skill: VoidSpell finds the nearest `SKILL.md` above the file and offers the whole skill. To keep only the file, press `4` on the check screen or add `--file`: it is saved as a doc in your library (name from the file, or `--as`), the skill around it is not taken, and a file the scanner flags needs `--force`. On the command line add `--folder` to take the whole skill; without it the command stops instead of taking more than the link named.
 
 A source can be `owner/repo`, `owner/repo@skill`, a GitHub or skills.sh address, another Git address starting with `https://`, a local folder, or an `npx skills add ...` command:
 
@@ -387,6 +387,8 @@ Folder and repository downloads use Git, so they need a Git login that works wit
 ## Commands
 
 Run `voidspell help` to see every command and option.
+
+Want to see commands in action? Run `voidspell examples`, or press `/` in the palette and choose **See examples of every command**. It lists ready-to-copy commands for finding, adding, making, fetching and checking skills.
 
 ### Find and use skills
 
@@ -505,3 +507,5 @@ library/
 ## License
 
 The VoidSpell tool and the original work here are released under the [MIT license](LICENSE). Many skills in the library come from other authors and remain under their own terms: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Created by Aayush

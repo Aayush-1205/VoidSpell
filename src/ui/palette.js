@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { entryFile } from '../catalog.js';
 import { cancelDownloads } from '../fetch.js';
-import { COMMANDS } from '../help.js';
+import { COMMANDS, CREDIT, exampleLines } from '../help.js';
 import { parseQuery, search, TEXT_LIMIT } from '../query.js';
 import { suggestCategory } from '../suggest.js';
 import { clean, isSafeName, listFiles, readText, UserError } from '../util.js';
@@ -306,6 +306,7 @@ function conclude(state, next, out, loadPreview, plan) {
     case 'preview': return visible(list)[list.cursor] ? press(list, 'right') : { ...list, message: 'Highlight an item first.' };
     case 'add': return press(list, 'return');
     case 'help': return { ...list, view: 'help', scroll: 0 };
+    case 'examples': return { ...list, view: 'output', output: { title: 'Examples', lines: exampleLines(), scroll: 0 } };
     case 'presets': return { ...list, tab: presetsAt, cursor: 0, query: '', message: 'Collections: enter adds one to this project.' };
     case 'menu': return { ...list, view: 'menu', menu: { names, step: out.step, cursor: 0, trail: [], text: '' } };
     case 'apply': {
@@ -736,7 +737,7 @@ function helpScreen({ rows, width, scroll }, colors) {
   const { accent, key, hint, rule, bold } = colors;
   const line = rule('─'.repeat(width));
   const head = [header('Keys', width, colors), line];
-  const room = Math.max(1, rows - head.length - 2);
+  const room = Math.max(1, rows - head.length - 4);
   const all = HELP.flatMap(([title, entries]) => [
     ` ${accent(bold(title))}`,
     ...entries.map(([name, what]) => `   ${key(name.padEnd(11))}${hint(fit(what, Math.max(1, width - 15)))}`),
@@ -748,7 +749,10 @@ function helpScreen({ rows, width, scroll }, colors) {
   const shown = body.slice(first, first + room);
   const more = first + room < body.length;
   if (more) shown[shown.length - 1] = hint('   ↓ more');
-  const foot = [line, keyLine([['esc back', 0], (more || first > 0) && ['↑↓ scroll', 1]], width, colors)];
+  const foot = [
+    line, hint(fit(' Want examples? Press / and choose "See examples of every command".', width)), hint(fit(` ${CREDIT}`, width)),
+    keyLine([['esc back', 0], (more || first > 0) && ['↑↓ scroll', 1]], width, colors),
+  ];
   return [...head, ...shown, ...foot];
 }
 
@@ -897,7 +901,7 @@ function commandsScreen(state, { rows, width }, colors) {
   const row = COMMAND_ROWS[at];
   const detail = [accent(fit(` ${row.usage}`, width)), ...wrap(row.detail, width - 2, 3).map((l) => hint(` ${l}`)), hint(fit(` Example: ${row.example}`, width))];
   const head = [header('Commands', width, colors), line];
-  const foot = [line, ...detail, line, keyLine([['enter use it', 0], ['↑↓ move', 1], ['esc back', 0]], width, colors)];
+  const foot = [line, ...detail, line, hint(fit(` ${CREDIT}`, width)), keyLine([['enter use it', 0], ['↑↓ move', 1], ['esc back', 0]], width, colors)];
   const room = Math.max(1, rows - head.length - foot.length);
   const entries = COMMAND_ROWS.map((r, index) => {
     const current = index === at;
@@ -1017,8 +1021,8 @@ export function previewOf(item, index = 0, width = (process.stdout.columns || 80
 }
 
 /** Runs the palette on the alternate screen and resolves with what the user chose. */
-export function openPalette({ library, installed, outdated, presets, target, organize, copy, reload, fetchSource, act = async () => ({ lines: [] }) }) {
-  const driver = fetchDriver(fetchSource);
+export function openPalette({ library, installed, outdated, presets, target, organize, copy, reload, fetchSource, fetchDoc, act = async () => ({ lines: [] }) }) {
+  const driver = fetchDriver(fetchSource, fetchDoc);
   // Copies, saves or fetches what was asked for and stays open. A refused change is shown, not thrown.
   const apply = async (asked) => {
     const { effect } = asked;
@@ -1028,7 +1032,7 @@ export function openPalette({ library, installed, outdated, presets, target, org
       if (start.step === 'loading' && start.effect?.type === 'open' && !start.effect.link) {
         let first = null;
         try {
-          first = checkLink(start.input);
+          first = await checkLink(start.input);
         } catch (error) {
           if (!(error instanceof UserError)) throw error;
           return { ...asked, fetch: { ...start, effect: null, step: 'error', message: error.message }, effect: null };

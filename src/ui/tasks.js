@@ -38,6 +38,7 @@ const BUILDERS = [
   ['voidspell label', (ctx) => needItems(ctx, 'label') || ({ jump: 'menu', step: 'choose' })],
   ['voidspell collection list', () => ({ jump: 'presets' })],
   ['voidspell help', () => ({ jump: 'help' })],
+  ['voidspell examples', () => ({ jump: 'examples' })],
   ['voidspell setup', () => ({ effect: run(['setup'], {}, { title: 'Setup' }) })],
 
   ['voidspell update', () => ({

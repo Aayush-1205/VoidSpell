@@ -7,7 +7,7 @@ import {
 import { copy } from './copy.js';
 import { auditLibrary } from './audit.js';
 import { writeGuide } from './guide.js';
-import { helpText } from './help.js';
+import { examplesText, helpText } from './help.js';
 import { fromLibrary, install, loadLock, remove, resolveTarget, status } from './install.js';
 import {
   categorizeCommand, categoryCommand, createCommand, editCommand, favoriteCommand, forkCommand, importCommand, saveCommand, tagCommand,
@@ -16,6 +16,7 @@ import { deleteCommand, fetchCommand, indexCommand, upstreamCommand } from './li
 import { organize } from './organize.js';
 import { collectionSets, loadPresets, presetCommand, presetRows } from './presets.js';
 import { parseQuery, search, TEXT_LIMIT, textMatches } from './query.js';
+import { docSource, saveDocFile } from './docfile.js';
 import { openSource } from './fetching.js';
 import { withChoice } from './ui/fetch.js';
 import { fetchScreen } from './ui/fetch-screen.js';
@@ -364,6 +365,7 @@ async function openUi(flags) {
     ...reload(), target: flags.dir ? target.base : near, organize, reload, act,
     copy: (request, options) => copy(target, request, options),
     fetchSource: (input, chosen) => openSource(input, withChoice(flags, chosen)),
+    fetchDoc: (input, chosen, name) => saveDocFile(docSource(input, flags, chosen), flags, { as: name }),
   });
   // The palette's screen is gone once it closes, so say what was done.
   if (choice.fetched.length) say(`Fetched: ${choice.fetched.join(', ')}`);
@@ -408,7 +410,7 @@ const create = (args, flags) => {
 const fetchOrUpstream = (args, flags) => {
   if (flags.check) return upstreamCommand(['check', ...args], flags);
   if (flags.update) return upstreamCommand(['update', ...args], flags);
-  return (interactive() && !flags.yes && !flags['dry-run'] ? fetchScreen : fetchCommand)(args, flags);
+  return (interactive() && !flags.yes && !flags['dry-run'] && !flags.file ? fetchScreen : fetchCommand)(args, flags);
 };
 
 async function doctorCommand(args, flags) {
@@ -435,7 +437,7 @@ export async function run(argv) {
   let own = argv;
   let command = null;
   if (pasted > 0) {
-    const mine = /^--(here|both|void|builtin|yes|dry-run|no-index|force|replace|all|folder)$/i;
+    const mine = /^--(here|both|void|builtin|yes|dry-run|no-index|force|replace|all|folder|file)$/i;
     const rest = argv.slice(pasted);
     command = rest.filter((a) => !mine.test(a)).join(' ');
     own = [...argv.slice(0, pasted), ...rest.filter((a) => mine.test(a))];
@@ -444,6 +446,7 @@ export async function run(argv) {
   if (flags.version) { say(version()); return 0; }
   const [name, ...rest] = positional;
   if (flags.help || name?.toLowerCase() === 'help') { say(helpText()); return 0; }
+  if (name?.toLowerCase() === 'examples') { say(examplesText()); return 0; }
   if (!name) return openUi(flags);
   const handler = TABLE[name.toLowerCase()];
   if (!handler) fail(`Unknown command "${name}". Run "voidspell help".`);

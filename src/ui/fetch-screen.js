@@ -1,5 +1,6 @@
 /** `voidspell fetch` in a terminal: the fetch screens on their own. */
 import { cancelDownloads, parseSource } from '../fetch.js';
+import { docSource, saveDocFile } from '../docfile.js';
 import { openSource } from '../fetching.js';
 import { ask, clean, fail } from '../util.js';
 import { checkLink, fetchDriver, fetchStart, reduceFetch, renderFetch, withChoice } from './fetch.js';
@@ -16,8 +17,9 @@ export async function fetchScreen(args, flags) {
   parseSource(input);
   // A link that was rewritten, names a file, or may hide a branch name with "/" is checked with the person first.
   if (!flags.yes) say('Checking the link …');
-  const first = checkLink(input, flags) || fetchStart(input);
-  const driver = fetchDriver((link, chosen) => openSource(link, withChoice(flags, chosen)));
+  const first = await checkLink(input, flags) || fetchStart(input);
+  const driver = fetchDriver((link, chosen) => openSource(link, withChoice(flags, chosen)),
+    (link, chosen, name) => saveDocFile(docSource(link, flags, chosen), flags, { as: name }));
   const colors = terminalTheme();
   let end;
   try {

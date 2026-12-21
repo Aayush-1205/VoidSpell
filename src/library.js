@@ -6,6 +6,7 @@ import {
   findCategory, itemsIn, KINDS, kindDir, library, loadCatalog, loadSources, readMeta, requireItem, requireMaintainer, rootOf,
   saveCatalog, saveSources, summarize, UNCATEGORIZED, writeArchitecture,
 } from './catalog.js';
+import { saveDocFile } from './docfile.js';
 import { readAs } from './link.js';
 import { choose, discover, git, inspect, parseSource, placeFileLink, prepareSource, stage, stageFile } from './fetch.js';
 import { referencedFiles } from './github.js';
@@ -39,7 +40,10 @@ function review(candidate, report, found) {
   say(`  Description: ${candidate.description}`);
   say(`  License:     ${clean(report.license || 'none found')}`);
   if (report.scripts.length) say(`  Scripts:     ${clean(report.scripts.join(', '))}`);
-  if (report.hosts.length) say(`  Web hosts:   ${report.hosts.join(', ')}`);
+  if (report.hosts.length) {
+    const shown = report.hosts.slice(0, 12).join(', ');
+    say(`  Web hosts:   ${shown}${report.hosts.length > 12 ? ` … and ${report.hosts.length - 12} more` : ''}`);
+  }
   if (found) say(`  Library:     ${clean(describeKnown(found))}`);
   if (report.permissions) say(`  Allows:      ${report.permissions}`);
   for (const finding of report.findings) say(`  Risk:        ${describeFinding(finding)}`);
@@ -168,6 +172,15 @@ export async function fetchCommand(args, flags) {
   const where = chooseDestination(flags);
   // Found before anything is saved, so --both cannot stop half way for want of a project.
   const target = where === 'here' || flags.both ? resolveTarget(flags) : null;
+  if (flags.file) {
+    if (!source.viaFile) fail('--file needs a link to one Markdown file, for example .../blob/main/docs/guide.md');
+    if (flags.here || flags.both) fail('--file saves to your library. Add it to a project afterwards with voidspell add <name>.');
+    say(`Saving ${source.viaFile} as a doc …`);
+    const saved = await saveDocFile(source, flags, { as: flags.as });
+    say(`Saved doc "${saved.name}" to ${saved.home === 'vault' ? 'your library' : 'the built-in library'}.`);
+    say(`Use in a project: voidspell add ${saved.name}`);
+    return 0;
+  }
   say(source.type === 'local' ? `Reading ${source.location} …` : `Downloading ${source.location} …`);
   const staged = await download(source);
   try {
