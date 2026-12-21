@@ -2,6 +2,7 @@
  * The fetch screens: choose, preview, read, save. State and drawing are pure.
  * Choices are numbers; Enter, Esc, Tab, Space and the arrows keep their usual meaning.
  */
+import { applyRef, describeLink } from '../fetch.js';
 import { describeKnown } from '../known.js';
 import { track } from '../progress.js';
 import { describeFinding, isHigh } from '../security.js';
@@ -9,6 +10,14 @@ import { isSafeName, UserError } from '../util.js';
 import { clamp, count, fit, header, keyLine, roles, windowed, wrap } from './screen.js';
 
 const BACK = ['escape', 'left', 'backspace'];
+
+/** The screen before a download that asks whether the link was understood. `info` is what describeLink gave. */
+export const linkStart = (input, source, info = {}) => ({
+  step: 'link', input, saved: [], progress: [], link: { source, ...info }, text: '',
+});
+
+/** The screen's own answer to what to download: the branch and folder it ended up with. */
+const choice = (page) => ({ ref: page.link.source.ref, path: page.link.pathEdited ? page.link.source.subpath ?? '' : undefined });
 
 /** The first screen, which asks for the download. */
 export const fetchStart = (input) => ({ step: 'loading', input, saved: [], progress: [], effect: { type: 'open', input } });
@@ -122,7 +131,44 @@ function readFiles(page, id) {
   return id ? { ...page, effect: { type: 'files', id } } : page;
 }
 
+/** One typed character of free text, such as a branch or folder. */
+function typedLine(page, name, text, key) {
+  if (name === 'backspace') return { ...page, text: page.text.slice(0, -1) };
+  if (!text || text.length !== 1 || key?.ctrl || key?.meta || text < ' ') return page;
+  return { ...page, text: `${page.text}${text}`.slice(0, 200) };
+}
+
 const STEPS = {
+  link(page, name, text) {
+    if (name === 'return' || text === '1') return { ...page, step: 'loading', progress: [], effect: { type: 'open', input: page.input, link: choice(page) } };
+    if (text === '2') return { ...page, step: 'link-ref', text: '' };
+    if (text === '3') return { ...page, step: 'link-path', text: '' };
+    if (text === '4' || BACK.includes(name)) return { ...page, closed: true, cancelled: true };
+    return page;
+  },
+  'link-ref'(page, name, text, key) {
+    if (name === 'escape') return { ...page, step: 'link' };
+    if (name === 'return') {
+      try {
+        const source = applyRef(page.link.source, page.text.trim());
+        return { ...page, step: 'link', link: { ...page.link, source, commit: null, notes: [] } };
+      } catch (error) {
+        if (!(error instanceof UserError)) throw error;
+        return { ...page, message: error.message };
+      }
+    }
+    return typedLine(page, name, text, key);
+  },
+  'link-path'(page, name, text, key) {
+    if (name === 'escape') return { ...page, step: 'link' };
+    if (name === 'return') {
+      const folder = page.text.trim().replace(/^\/+|\/+$/g, '');
+      if (folder.split('/').includes('..')) return { ...page, message: 'The folder path cannot contain "..".' };
+      const { viaFile, ...rest } = page.link.source;
+      return { ...page, step: 'link', link: { ...page.link, pathEdited: true, source: { ...rest, subpath: folder } } };
+    }
+    return typedLine(page, name, text, key);
+  },
   error(page, name) {
     return name === 'return' || BACK.includes(name) ? { ...page, closed: true } : page;
   },
@@ -284,8 +330,8 @@ export function reduceFetch(page, key, text) {
 export function fetchDriver(open) {
   let session = null;
   const run = {
-    async open(page) {
-      session = await open(page.input);
+    async open(page, effect) {
+      session = await open(page.input, effect.link);
       return openPage(session.data());
     },
     async switch(page) {
@@ -360,7 +406,7 @@ function title(page) {
   }
   if (page.step === 'confirm') return selected(page).some((s) => highOf(s).length) ? 'Check before saving' : 'This has scripts';
   return {
-    loading: 'Fetch', error: 'Could not fetch', choose: 'Choose skills',
+    loading: 'Fetch', link: 'Check the link', 'link-ref': 'Branch or tag', 'link-path': 'Folder', error: 'Could not fetch', choose: 'Choose skills',
     clash: 'Name already used', rename: 'New name', category: 'Move to category', setup: 'Before saving',
     'setup-name': 'Name', 'setup-category': 'Category', 'setup-category-new': 'New category',
     'setup-collection': 'Collection', 'setup-collection-new': 'New collection',
@@ -475,6 +521,27 @@ function body(page, { width, room }, { accent, hint, ok, warn, bold, selected: m
       : kind === 'doc' ? `"${name}" is one of your docs.` : `"${name}" is already in your library.`;
     const choices = kind === 'doc' ? [] : [` 1  ${kind === 'builtin' ? 'Use this one instead of the built-in' : 'Replace it'}`];
     return { lines: [...wrap(text, width, 2), '', ...choices, ' 2  Save under another name'], keys: [['esc back', 0]] };
+  }
+  if (step === 'link') {
+    const info = describeLink(page.link.source, page.link);
+    const rows = [
+      ...field('Repository', info.repository),
+      ...field('Branch', info.branch + (info.commit ? ` (${info.commit})` : '')),
+      ...field('Folder', info.folder),
+      ...(info.file ? field('File', info.file) : []),
+      ...field('Takes', info.takes, 2, accent),
+    ];
+    const notes = info.notes.flatMap((note) => wrap(note, width - 3, 3).map((line, i) => ` ${i ? ' ' : warn('!')} ${line}`));
+    const read = page.link.rewritten ? [` ${hint(fit(`Link read as ${page.link.rewritten}`, width - 1))}`] : [];
+    return {
+      lines: [fit('Is this what you meant?', width), '', ...rows, ...(notes.length ? ['', ...notes] : []), ...(read.length ? ['', ...read] : [])],
+      keys: [['enter looks right', 0], ['2 change branch', 1], ['3 change folder', 1]],
+      more: [['4 cancel', 0]],
+    };
+  }
+  if (step === 'link-ref' || step === 'link-path') {
+    const what = step === 'link-ref' ? 'Branch or tag name (it can contain "/"):' : 'Folder in the repository (empty = the top):';
+    return { lines: [fit(what, width), `› ${fit(`${page.text}▏`, width - 2)}`], keys: [['enter use', 0], ['esc back', 0]] };
   }
   if (step === 'rename') {
     const skill = data.skills.find((s) => s.id === page.target);

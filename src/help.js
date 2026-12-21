@@ -58,7 +58,7 @@ export const COMMANDS = [
   ] },
   { group: 'Get new skills', rows: [
     ['voidspell fetch <source> [--here]', 'Download, review and save a skill',
-      'Takes a GitHub link, owner/repo, a git address, a local folder or a pasted "npx skills add" command; links are tidied first (quotes, Markdown, missing https://). You review it, then choose its category and collection. --here saves to this project only.',
+      'Takes a GitHub link, owner/repo, a git address, a local folder or a pasted "npx skills add" command; links are tidied first (quotes, Markdown, missing https://). In a terminal, a link that was rewritten or names a file is shown for you to confirm. --ref <branch> and --path <folder> set them yourself. You review it, then choose its category and collection. --here saves to this project only.',
       'voidspell fetch owner/repo@skill-name'],
     ['voidspell fetch --check | --update [skill...]', 'Check fetched skills for updates',
       '--check looks for newer versions of skills you fetched. --update brings them (or the named ones) up to date.',

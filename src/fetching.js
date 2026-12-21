@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { addCategory, findCategory, itemsIn, library, requireItem } from './catalog.js';
 import { copy } from './copy.js';
-import { choose, discover, inspect, parseSource, placeFileLink } from './fetch.js';
+import { choose, discover, inspect, parseSource, placeFileLink, prepareSource } from './fetch.js';
 import { readAs } from './link.js';
 import { referencedFiles } from './github.js';
 import { resolveTarget } from './install.js';
@@ -54,6 +54,7 @@ function labelOf(source) {
 
 export async function openSource(input, flags = {}) {
   let original = parseSource(input);
+  if (original.type === 'git') original = prepareSource(original, flags).source;
   const rewritten = readAs(input);
   let source = flags.folder && original.type === 'github-file' ? original.folder : original;
   begin(`Downloading ${labelOf(source)}`, 'Downloaded');

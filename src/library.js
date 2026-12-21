@@ -7,7 +7,7 @@ import {
   saveCatalog, saveSources, summarize, UNCATEGORIZED, writeArchitecture,
 } from './catalog.js';
 import { readAs } from './link.js';
-import { choose, discover, git, inspect, parseSource, placeFileLink, stage, stageFile } from './fetch.js';
+import { choose, discover, git, inspect, parseSource, placeFileLink, prepareSource, stage, stageFile } from './fetch.js';
 import { referencedFiles } from './github.js';
 import { changedLines, describeFinding, isHigh, scanSkill } from './security.js';
 import { suggestCategory } from './suggest.js';
@@ -157,6 +157,13 @@ export async function fetchCommand(args, flags) {
   let source = parseSource(input);
   const rewritten = readAs(input);
   if (rewritten) say(`Reading as ${rewritten.to}`);
+  if (source.type === 'git') {
+    const prepared = prepareSource(source, flags);
+    if (prepared.source.ref !== source.ref || prepared.source.subpath !== source.subpath) {
+      say(`Branch ${prepared.source.ref || 'default'}${prepared.source.subpath ? `, folder ${prepared.source.subpath}` : ''}`);
+    }
+    source = prepared.source;
+  }
   if (flags.folder && source.type === 'github-file') source = source.folder;
   const where = chooseDestination(flags);
   // Found before anything is saved, so --both cannot stop half way for want of a project.

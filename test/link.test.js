@@ -3,6 +3,7 @@ import test from 'node:test';
 import { parseSource } from '../src/fetch.js';
 import { cleanLink, readAs } from '../src/link.js';
 import { isSource } from '../src/ui/palette.js';
+import { theme } from '../src/ui/theme.js';
 
 const REPO = 'https://github.com/cloudflare/security-audit-skill';
 
@@ -113,4 +114,75 @@ test('audit: a file link to a file that does not exist stops with a clear messag
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('branch names with a slash are found by asking the remote', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { applyRef, prepareSource, resolveRef } = await import('../src/fetch.js');
+  const repo = mkdtempSync(join(tmpdir(), 'vs-ref-'));
+  const run = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: 'pipe' });
+  try {
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.email', 'a@b.c');
+    run('config', 'user.name', 'a');
+    mkdirSync(join(repo, 'skills'));
+    writeFileSync(join(repo, 'skills', 'x.md'), 'x');
+    run('add', '-A');
+    run('commit', '-q', '-m', 'one');
+    run('branch', 'feature/x');
+    const source = { type: 'git', location: repo, ref: 'feature', subpath: 'x/skills', skills: [], split: { kind: 'tree', segments: ['feature', 'x', 'skills'] } };
+    const found = resolveRef(source);
+    assert.equal(found.source.ref, 'feature/x');
+    assert.equal(found.source.subpath, 'skills');
+    assert.match(found.commit, /^[0-9a-f]{40}$/);
+    assert.equal(found.checked, true);
+    // a plain branch still works, and an unknown one keeps the first guess
+    assert.equal(resolveRef({ ...source, split: { kind: 'tree', segments: ['main', 'skills'] }, ref: 'main' }).source.subpath, 'skills');
+    assert.equal(resolveRef({ ...source, split: { kind: 'tree', segments: ['gone', 'skills'] }, ref: 'gone' }).source.ref, 'gone');
+    // the person's own answer wins and is checked against the link
+    const blob = { type: 'git', location: repo, split: { kind: 'blob', segments: ['feature', 'x', 'skills', 'x.md'] }, skills: [] };
+    const chosen = applyRef(blob, 'feature/x');
+    assert.deepEqual([chosen.ref, chosen.subpath, chosen.viaFile], ['feature/x', 'skills', 'x.md']);
+    assert.throws(() => applyRef(blob, 'other/branch'), /does not start with the branch/);
+    assert.throws(() => applyRef(blob, '--upload-pack=x'), /not a usable branch/);
+    assert.throws(() => applyRef(blob, 'feature/x/skills/x.md'), /something must follow/);
+    // --ref and --path from the command line
+    assert.equal(prepareSource(blob, { ref: 'feature/x', path: 'other' }).source.subpath, 'other');
+    assert.equal(prepareSource(blob, { ref: 'feature/x', path: 'other' }).source.viaFile, undefined);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the check-the-link screen shows what was understood and lets the person change it', async () => {
+  const { applyRef, describeLink, parseSource } = await import('../src/fetch.js');
+  const { fetchStart, linkStart, reduceFetch, renderFetch } = await import('../src/ui/fetch.js');
+  const source = parseSource(`${REPO}/blob/main/skills/security-audit/AI-AND-LLM.md`);
+  let page = linkStart('x', source, { commit: 'abcdef0123456789abcdef0123456789abcdef01', checked: true });
+  const text = renderFetch(page, { columns: 80, rows: 24 }, theme({}, 1)).join('\n').replace(/\x1b\[[\d;]*m/g, '');
+  for (const part of ['Check the link', 'cloudflare/security-audit-skill', 'main', 'abcdef0123', 'skills/security-audit', 'AI-AND-LLM.md', 'whole skill']) assert.match(text, new RegExp(part), part);
+  assert.equal(describeLink(source, { checked: true }).notes.length, 0);
+  assert.match(describeLink(source, { checked: false }).notes[0], /could not be checked online/);
+  // edit the branch, wrongly then rightly
+  page = reduceFetch(page, { name: '2' }, '2');
+  assert.equal(page.step, 'link-ref');
+  for (const char of 'nope') page = reduceFetch(page, { name: char }, char);
+  page = reduceFetch(page, { name: 'return' });
+  assert.equal(page.step, 'link-ref');
+  assert.match(page.message, /does not start with the branch/);
+  page = reduceFetch(page, { name: 'escape' });
+  assert.equal(page.step, 'link');
+  // confirming asks to open, with the branch and no folder override
+  page = reduceFetch(page, { name: 'return' });
+  assert.equal(page.step, 'loading');
+  assert.deepEqual(page.effect, { type: 'open', input: 'x', link: { ref: 'main', path: undefined } });
+  // cancelling closes
+  assert.equal(reduceFetch(linkStart('x', source), { name: 'escape' }).closed, true);
+  // every color mode draws it
+  for (const level of [0, 1, 2, 3]) assert.ok(renderFetch(linkStart('x', source), { columns: 60, rows: 12 }, theme({}, level)).length > 0);
+  assert.equal(fetchStart('x').step, 'loading');
+  assert.equal(applyRef(source, 'main').viaFile, 'AI-AND-LLM.md');
 });

@@ -104,6 +104,8 @@ export function parseSource(input, cwd = process.cwd()) {
       if (kind && !['tree', 'blob'].includes(kind)) fail(`Use the repository or a folder address, not ${raw}`);
       if (kind && sub.at(-1) === 'SKILL.md') return githubFile(owner, repo, ref, sub.map(decodeSegment), skills);
       let subpath = sub.map(decodeSegment).join('/');
+      // Where the branch name ends and the path begins is not in the link (branches can contain "/"), so keep the pieces.
+      const split = kind && ref ? { kind, segments: [ref, ...sub].map(decodeSegment) } : null;
       // A link to some other file: the folder it sits in is searched upward for the skill it belongs to.
       let viaFile;
       if (kind === 'blob' && sub.length) {
@@ -112,7 +114,7 @@ export function parseSource(input, cwd = process.cwd()) {
       }
       if (ref && !SEGMENT.test(ref)) fail(`Unsupported branch name: ${ref}`);
       if (subpath.split('/').includes('..')) fail('The folder path cannot contain "..".');
-      return { type: 'git', location: `https://github.com/${owner}/${repo.replace(/\.git$/, '')}.git`, ref, subpath, skills, ...(viaFile ? { viaFile: decodeSegment(viaFile) } : {}) };
+      return { type: 'git', location: `https://github.com/${owner}/${repo.replace(/\.git$/, '')}.git`, ref, subpath, skills, ...(viaFile ? { viaFile: decodeSegment(viaFile) } : {}), ...(split ? { split } : {}) };
     }
     return { type: 'git', location: raw, skills };
   }
@@ -226,6 +228,79 @@ export async function stageFile(source, options = {}) {
 }
 
 /** Every folder with a SKILL.md (not looking inside a skill for more skills). */
+const REF_PART = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** Reads a link's pieces again for a branch name that may contain "/": segments after the branch are the path. */
+export function applyRef(source, ref) {
+  const parts = String(ref).split('/');
+  if (!parts.every((part) => REF_PART.test(part))) fail(`"${String(ref).replace(/[\u0000-\u001f\u007f]/g, '')}" is not a usable branch or tag name.`);
+  if (!source.split) return { ...source, ref: parts.join('/') };
+  const { kind, segments } = source.split;
+  if (!parts.every((part, index) => segments[index] === part)) fail(`The link does not start with the branch "${parts.join('/')}".`);
+  const rest = segments.slice(parts.length);
+  if (kind === 'blob' && !rest.length) fail('The link names a file, so something must follow the branch.');
+  const next = { ...source, ref: parts.join('/'), subpath: (kind === 'blob' ? rest.slice(0, -1) : rest).join('/') };
+  if (kind === 'blob') next.viaFile = rest.at(-1);
+  else delete next.viaFile;
+  if (next.subpath.split('/').includes('..')) fail('The folder path cannot contain "..".');
+  return next;
+}
+
+/** Asks the remote which branches and tags exist, so the longest real name at the start of the link wins. */
+export function resolveRef(source) {
+  if (source.type !== 'git' || !source.split || source.split.segments.length < 2) return { source, checked: false };
+  let lines;
+  try {
+    lines = git(['ls-remote', '--heads', '--tags', '--refs', source.location], { timeout: 20000 }).split('\n');
+  } catch {
+    return { source, checked: false };
+  }
+  const names = new Map();
+  for (const line of lines) {
+    const found = /^([0-9a-f]{40})\s+refs\/(?:heads|tags)\/(.+)$/.exec(line.trim());
+    if (found) names.set(found[2], found[1]);
+  }
+  const { segments, kind } = source.split;
+  // A blob needs at least one segment after the branch: the file.
+  for (let size = segments.length - (kind === 'blob' ? 1 : 0); size >= 1; size -= 1) {
+    const name = segments.slice(0, size).join('/');
+    if (names.has(name)) return { source: applyRef(source, name), checked: true, commit: names.get(name), names: [...names.keys()] };
+  }
+  return { source, checked: true, commit: null, names: [...names.keys()] };
+}
+
+/** Settles the branch and folder of a source from the flags or, failing that, from the remote. */
+export function prepareSource(source, flags = {}) {
+  let next = source;
+  let resolved = { checked: false };
+  if (flags.ref) next = applyRef(next, flags.ref);
+  else {
+    resolved = resolveRef(next);
+    next = resolved.source;
+  }
+  if (flags.path !== undefined && next.type === 'git') {
+    const folder = String(flags.path).replace(/^\/+|\/+$/g, '');
+    if (folder.split('/').includes('..')) fail('The folder path cannot contain "..".');
+    const { viaFile, ...rest } = next;
+    next = { ...rest, subpath: folder };
+  }
+  return { source: next, commit: resolved.commit || null, checked: resolved.checked };
+}
+
+/** What a link means, in words a person can check before anything is downloaded. */
+export function describeLink(source, extra = {}) {
+  const lines = { repository: '', branch: '', commit: extra.commit ? extra.commit.slice(0, 10) : '', folder: '', file: '', takes: '', notes: [...(extra.notes || [])] };
+  const location = source.location || '';
+  lines.repository = location.replace(/^https:\/\//, '').replace(/\.git$/, '');
+  lines.branch = source.ref || 'the default branch';
+  if (source.ref && extra.checked === false && source.split?.segments.length > 1) lines.notes.push('The branch could not be checked online. If it is wrong, press 2.');
+  lines.folder = source.subpath || '(top of the repository)';
+  lines.file = source.viaFile || '';
+  lines.takes = source.viaFile ? 'the whole skill that holds this file' : source.subpath ? 'the skills found in this folder' : 'the skills found in the repository';
+  if (/[^\u0020-\u007e]/.test(location)) lines.notes.push('The address has unusual characters. Check that the owner and repository are the ones you mean.');
+  return lines;
+}
+
 /**
  * For a link to a file inside a skill: the skill that holds it. Looks in the file's folder, then each folder above it,
  * never leaving the downloaded source. Returns the folder relative to the root, or null when no SKILL.md is above it.
@@ -254,7 +329,11 @@ export function placeFileLink(root, source) {
   const { viaFile: rawFile, ...rest } = source;
   const viaFile = String(rawFile).replace(/[\u0000-\u001f\u007f]/g, '');
   const skill = owner || '(the top folder)';
-  return { source: { ...rest, subpath: owner }, owner, message: `${viaFile} is part of the skill in ${skill}, so the whole skill is offered.` };
+  const unrelated = owner === '' && Boolean(source.subpath);
+  const message = unrelated
+    ? `${viaFile} is not inside a skill. The repository's own top-level skill is offered instead, which may not be what the link meant.`
+    : `${viaFile} is part of the skill in ${skill}, so the whole skill is offered.`;
+  return { source: { ...rest, subpath: owner }, owner, unrelated, message };
 }
 
 export function discover(root, subpath = '') {

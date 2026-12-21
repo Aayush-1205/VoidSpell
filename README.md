@@ -366,6 +366,8 @@ You see what it is before anything is saved:
 
 Links are tidied before they are read, so you can paste them as you found them: `github.com/owner/repo` without `https://`, `<link>`, a Markdown `[name](link)`, `git clone ...`, `git@github.com:owner/repo.git`, or a link ending in `?tab=...`, `#readme` or `/releases`. When a link was changed, VoidSpell says `Reading as ...` first. Nothing is run and nothing is signed in.
 
+In a terminal, a link that was rewritten, names a file, or may hide a branch name containing `/` first shows what it was understood as (repository, branch, commit, folder, file and what will be taken). `1` or `Enter` accepts, `2` changes the branch, `3` changes the folder, `4` cancels. `--ref <branch>` and `--path <folder>` give the answer on the command line; with `--yes` the screen is skipped. VoidSpell asks the remote which branches exist, so `tree/feature/x/skills` is read as branch `feature/x`.
+
 A link to a file inside a skill, such as `.../skills/security-audit/AI-AND-LLM.md`, is read as that skill: VoidSpell finds the nearest `SKILL.md` above the file and offers the whole skill. On the command line add `--folder` to confirm; without it the command stops instead of taking more than the link named.
 
 A source can be `owner/repo`, `owner/repo@skill`, a GitHub or skills.sh address, another Git address starting with `https://`, a local folder, or an `npx skills add ...` command:
