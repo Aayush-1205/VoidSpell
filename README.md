@@ -138,30 +138,15 @@ Run "voidspell search <words>" to find a skill, then "voidspell read <name>" to 
 
 ## The command palette
 
-```text
- VoidSpell                                                                 Project: my-project
- [Library]  Favorites  My items  Collections  Installed
- › ▏Search, or paste a link
- All  ·  35 items in 19 categories
-──────────────────────────────────────────────────────────────────────────────────────────────
- Planning  3                              │ requirements-discovery
-›   requirements-discovery                │ Planning
-    task-planning                         │
-    plan-execution                        │ Use it for
- Agents and context  3                    │ The request is vague, a decision hinges on
-    source-grounding                      │ unstated intent, or a multi-file change
-    subagent-delegation                   │ needs a written spec
-    context-management                    │
- Code review  1                           │ Not for
-    review-code                           │ Requests that are already clear
-   ↓ 28 more                              │
-──────────────────────────────────────────────────────────────────────────────────────────────
- enter copy   space select   ctrl+a organize   tab category   ? help   esc quit
-```
+![The VoidSpell command palette: categories on the left, the highlighted skill's details on the right](docs/images/palette.svg)
 
 In a wide window the list is on the left and everything about the highlighted skill is on the right. In a narrow one, the details sit under the list. Press `?` for all keys.
 
 Press `/` for the list of every command. Choosing one does it right there: it asks which item, which collection or what name, asks you to confirm anything that deletes, runs it, and shows what happened. The first row, **See examples of every command**, opens a readable list of ready-to-copy commands.
+
+![Press / to list every command, with See examples of every command first](docs/images/commands.svg)
+
+![The examples list: real commands grouped by what you want to do](docs/images/examples.svg)
 
 | Key | Does |
 | --- | ---- |
@@ -182,6 +167,10 @@ Press `/` for the list of every command. Choosing one does it right there: it as
 | `Esc` | One step back: clear the search, leave the category, then quit |
 | `?` | Show all keys |
 | `Ctrl+C` | Quit |
+
+Press `→` to read a skill before you add it:
+
+![Previewing a skill's SKILL.md in the palette](docs/images/preview.svg)
 
 In the list, `●` marks selected items, `✓` items already in this project and `★` favorites. `mine`, `fetched` or `doc` label anything that is not a built-in skill.
 
@@ -327,6 +316,8 @@ voidspell search table tag:react source:mine
 | `needs:` | `python`, `bash`, `node` |
 | `text:` | A word inside any of the skill's files, for example `text:keyset`; the command line also says which files |
 
+![Typing in the search box narrows the list as you type](docs/images/search.svg)
+
 The same text works in the palette's search box. To read what you found without adding it:
 
 ```powershell
@@ -351,22 +342,7 @@ voidspell fetch https://github.com/owner/repo/blob/main/skills/skill-name/SKILL.
 
 You see what it is before anything is saved:
 
-```text
- VoidSpell  ›  Fetch
-────────────────────────────────────────────────────────────────────────────
- skill-name                       owner/repo
- What the skill says it is for.
-
- Includes    SKILL.md, 1 license file, 2 reference files
- License     LICENSE
- Library     Not in your library yet
- Allows      Read, Grep
- Risks       none found
- Read it before using: agents follow what a skill says.
-────────────────────────────────────────────────────────────────────────────
- enter save to my library   1 this project instead   2 read files
- 3 SKILL.md only   4 more skills   5 save to both   esc cancel
-```
+![The fetch review screen: what is inside, its license, scripts, tools it allows, and whether you already have it](docs/images/fetch.svg)
 
 | Key | Does |
 | --- | ---- |
@@ -406,24 +382,9 @@ Links are tidied before they are read: `github.com/owner/repo` without `https://
 
 In a terminal, a link that was rewritten, names a file, may hide a branch name containing `/`, or points at an owner you have not fetched from before first shows what it was understood as:
 
-```text
- VoidSpell  ›  Check the link
-────────────────────────────────────────────────────────────────────────────
- Is this what you meant?
+![The link check for a real link: repository, branch and commit, the skill it belongs to, owner history and public facts](docs/images/link-check.svg)
 
- Repository  github.com/owner/repo
- Branch      main (ff8913ca90)
- Folder      skills/skill-name
- Takes       the skills found in this folder
- Owner       owner (organization)
- History     First time fetching from this owner
- Facts       1.2k stars · MIT · updated 4 days ago · 1.5 MB
-────────────────────────────────────────────────────────────────────────────
- enter looks right   2 change branch   3 change folder
- 4 cancel
-```
-
-- `Enter` accepts, `2` changes the branch or tag (it can contain `/`, and VoidSpell asks the remote which names exist), `3` changes the folder, and the last number cancels.
+- `Enter` accepts, `2` changes the branch or tag (it can contain `/`, and VoidSpell asks the remote which names exist), `3` changes the folder, and the last number cancels. For a link to a file, `4` saves only that file as a doc and `5` cancels.
 - It warns about an owner name very close to a well-known one, a fork, an archived or renamed repository, a very new one, and one not updated for two years.
 - The facts come from `api.github.com`. Set `VOIDSPELL_OFFLINE=1` to skip the lookup. A `GH_TOKEN`, if set, is sent only to `api.github.com`.
 - On the command line, `--ref <branch>` and `--path <folder>` give the answer yourself, and `--yes` skips the screen.
@@ -544,6 +505,9 @@ Other questions in the terminal are answered with `1` for yes, or `Enter` for no
 - **Tokens go only to `api.github.com`**, are never saved or printed, and are never needed for public repositories.
 - **Read skills before trusting them.** An agent follows what a skill says.
 
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+
 ## Common questions
 
 ### What is an agent skill?
@@ -607,7 +571,9 @@ library/
 - Run `npm link` in your copy to use it as the `voidspell` command.
 - Maintainers clone the library into `library/` and add `--builtin` to `fetch`, `create`, `delete` or `category` to change it instead of their vault.
 - Run `npm test`. Tests use small sample libraries and work without `library/`.
+- `node scripts/screenshots.mjs` redraws the pictures in `docs/images/` from the tool's own screens (it needs `library/`).
 - Before publishing, run `npm pack --dry-run` and read the file list. Everything in the package can be read by anyone.
+- Releases: list what changed under **Unreleased** in [CHANGELOG.md](CHANGELOG.md), run `npm version <patch|minor|major>`, then `git push --follow-tags`. A workflow turns the new `v*` tag into a GitHub release with those notes; `npm publish` is still done by hand.
 
 ## License
 

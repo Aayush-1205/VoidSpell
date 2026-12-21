@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="910" height="640" viewBox="0 0 910 640" role="img" aria-label="voidspell: examples">
+<title>voidspell: examples</title>
+<rect width="910" height="640" rx="10" fill="#14101f"/>
+<rect width="910" height="34" rx="10" fill="#201a33"/><rect y="24" width="910" height="10" fill="#201a33"/>
+<circle cx="20" cy="17" r="5.5" fill="#ff5f57"/><circle cx="40" cy="17" r="5.5" fill="#febc2e"/><circle cx="60" cy="17" r="5.5" fill="#28c840"/>
+<text x="455" y="22" text-anchor="middle" fill="#9a90b8" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">voidspell: examples</text>
+<g font-family="Cascadia Mono, Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace" font-size="14">
+
+<text x="18.0" y="66" textLength="100.8" lengthAdjust="spacing" fill="rgb(196,167,255)" font-weight="700" xml:space="preserve"> ✦ VoidSpell</text>
+<text x="135.6" y="66" textLength="8.4" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">›</text>
+<text x="160.8" y="66" textLength="67.2" lengthAdjust="spacing" fill="#e6e1f0" font-weight="700" xml:space="preserve">Examples</text>
+<text x="18.0" y="85" textLength="856.8" lengthAdjust="spacing" fill="rgb(81,71,111)" xml:space="preserve">──────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="18.0" y="104" textLength="117.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> FIND AND READ</text>
+<text x="18.0" y="123" textLength="226.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Open the command palette</text>
+<text x="18.0" y="142" textLength="117.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell</text>
+<text x="18.0" y="161" textLength="336.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Find skills whose text has both words</text>
+<text x="18.0" y="180" textLength="277.2" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell search table react</text>
+<text x="18.0" y="199" textLength="327.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Narrow by tag, category or favorites</text>
+<text x="18.0" y="218" textLength="411.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell search table tag:react is:favorite</text>
+<text x="18.0" y="237" textLength="386.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Search inside the files, not just the names</text>
+<text x="18.0" y="256" textLength="285.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell search text:backoff</text>
+<text x="18.0" y="275" textLength="319.2" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Only the skills you made or fetched</text>
+<text x="18.0" y="294" textLength="277.2" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell search source:mine</text>
+<text x="18.0" y="313" textLength="428.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   See when a skill applies, and what it is not for</text>
+<text x="18.0" y="332" textLength="268.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell show git-workflow</text>
+<text x="18.0" y="351" textLength="277.2" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Read a skill without adding it</text>
+<text x="18.0" y="370" textLength="268.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell read git-workflow</text>
+<text x="18.0" y="389" textLength="260.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Read one file inside a skill</text>
+<text x="18.0" y="408" textLength="361.2" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell read git-workflow commits.md</text>
+<text x="18.0" y="427" textLength="302.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Give an AI agent the list as data</text>
+<text x="18.0" y="446" textLength="268.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell search api --json</text>
+<text x="18.0" y="484" textLength="201.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> USE SKILLS IN A PROJECT</text>
+<text x="18.0" y="503" textLength="428.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Copy skills into .agent/ with a guide for agents</text>
+<text x="18.0" y="522" textLength="361.2" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell add review-code git-workflow</text>
+<text x="18.0" y="541" textLength="285.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   Add every skill in one category</text>
+<text x="18.0" y="560" textLength="369.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">     voidspell add --category planning --all</text>
+<text x="18.0" y="579" textLength="252.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">   See what would happen first</text>
+<text x="18.0" y="598" textLength="856.8" lengthAdjust="spacing" fill="rgb(81,71,111)" xml:space="preserve">──────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="26.4" y="617" textLength="25.2" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">esc</text>
+<text x="60.0" y="617" textLength="100.8" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">back to list</text>
+<text x="186.0" y="617" textLength="16.8" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">↑↓</text>
+<text x="211.2" y="617" textLength="50.4" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">scroll</text>
+<text x="286.8" y="617" textLength="42.0" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">lines</text>
+<text x="337.2" y="617" textLength="92.4" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">1–26 of 123</text>
+</g>
+</svg>

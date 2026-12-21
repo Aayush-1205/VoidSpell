@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="910" height="355" viewBox="0 0 910 355" role="img" aria-label="voidspell fetch">
+<title>voidspell fetch</title>
+<rect width="910" height="355" rx="10" fill="#14101f"/>
+<rect width="910" height="34" rx="10" fill="#201a33"/><rect y="24" width="910" height="10" fill="#201a33"/>
+<circle cx="20" cy="17" r="5.5" fill="#ff5f57"/><circle cx="40" cy="17" r="5.5" fill="#febc2e"/><circle cx="60" cy="17" r="5.5" fill="#28c840"/>
+<text x="455" y="22" text-anchor="middle" fill="#9a90b8" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">voidspell fetch</text>
+<g font-family="Cascadia Mono, Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace" font-size="14">
+
+<text x="18.0" y="66" textLength="100.8" lengthAdjust="spacing" fill="rgb(196,167,255)" font-weight="700" xml:space="preserve"> ✦ VoidSpell</text>
+<text x="135.6" y="66" textLength="8.4" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">›</text>
+<text x="160.8" y="66" textLength="42.0" lengthAdjust="spacing" fill="#e6e1f0" font-weight="700" xml:space="preserve">Fetch</text>
+<text x="18.0" y="85" textLength="856.8" lengthAdjust="spacing" fill="rgb(81,71,111)" xml:space="preserve">──────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="18.0" y="104" textLength="268.8" lengthAdjust="spacing" fill="rgb(196,167,255)" font-weight="700" xml:space="preserve"> git-workflow                   </text>
+<text x="303.6" y="104" textLength="100.8" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">git-workflow</text>
+<text x="18.0" y="123" textLength="840.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> Using Git well and safely - commits, branches, merging and conflicts, isolated worktrees, finishing</text>
+<text x="18.0" y="142" textLength="352.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> a branch, undoing mistakes, and releases.</text>
+<text x="26.4" y="180" textLength="84.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">Includes  </text>
+<text x="110.4" y="180" textLength="294.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">  SKILL.md, 1 script, 5 other files</text>
+<text x="26.4" y="199" textLength="84.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">License   </text>
+<text x="110.4" y="199" textLength="100.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">  none found</text>
+<text x="26.4" y="218" textLength="84.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">Scripts   </text>
+<text x="127.2" y="218" textLength="386.4" lengthAdjust="spacing" fill="rgb(245,185,66)" xml:space="preserve">scripts/secret_scanner.py (these can run code)</text>
+<text x="26.4" y="237" textLength="84.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">Allows    </text>
+<text x="110.4" y="237" textLength="310.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">  Read, Write, Edit, Glob, Grep, Bash</text>
+<text x="26.4" y="256" textLength="84.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">Library   </text>
+<text x="110.4" y="256" textLength="462.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve">  Already in the built-in library: nothing new to save.</text>
+<text x="18.0" y="275" textLength="462.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve"> Read it before using: agents follow what a skill says.</text>
+<text x="18.0" y="294" textLength="856.8" lengthAdjust="spacing" fill="rgb(81,71,111)" xml:space="preserve">──────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="26.4" y="313" textLength="42.0" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">enter</text>
+<text x="76.8" y="313" textLength="151.2" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">save to my library</text>
+<text x="253.2" y="313" textLength="8.4" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">1</text>
+<text x="270.0" y="313" textLength="168.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">this project instead</text>
+<text x="463.2" y="313" textLength="25.2" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">esc</text>
+<text x="496.8" y="313" textLength="50.4" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">cancel</text>
+<text x="26.4" y="332" textLength="8.4" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">5</text>
+<text x="43.2" y="332" textLength="100.8" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">save to both</text>
+<text x="169.2" y="332" textLength="8.4" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">2</text>
+<text x="186.0" y="332" textLength="84.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">read files</text>
+</g>
+</svg>

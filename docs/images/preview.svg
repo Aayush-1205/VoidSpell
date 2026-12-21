@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="910" height="526" viewBox="0 0 910 526" role="img" aria-label="voidspell: preview">
+<title>voidspell: preview</title>
+<rect width="910" height="526" rx="10" fill="#14101f"/>
+<rect width="910" height="34" rx="10" fill="#201a33"/><rect y="24" width="910" height="10" fill="#201a33"/>
+<circle cx="20" cy="17" r="5.5" fill="#ff5f57"/><circle cx="40" cy="17" r="5.5" fill="#febc2e"/><circle cx="60" cy="17" r="5.5" fill="#28c840"/>
+<text x="455" y="22" text-anchor="middle" fill="#9a90b8" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">voidspell: preview</text>
+<g font-family="Cascadia Mono, Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace" font-size="14">
+
+<text x="18.0" y="66" textLength="100.8" lengthAdjust="spacing" fill="rgb(196,167,255)" font-weight="700" xml:space="preserve"> ✦ VoidSpell</text>
+<text x="135.6" y="66" textLength="8.4" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">›</text>
+<text x="160.8" y="66" textLength="277.2" lengthAdjust="spacing" fill="#e6e1f0" font-weight="700" xml:space="preserve">requirements-discovery / SKILL.md</text>
+<text x="18.0" y="85" textLength="856.8" lengthAdjust="spacing" fill="rgb(81,71,111)" xml:space="preserve">──────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="18.0" y="104" textLength="327.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> ›1 SKILL.md   2 clarify.md   3 spec.md</text>
+<text x="18.0" y="123" textLength="33.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> ---</text>
+<text x="18.0" y="142" textLength="243.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> name: requirements-discovery</text>
+<text x="18.0" y="161" textLength="806.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> description: "Finding out what to build before building it - clarifying vague requests with one</text>
+<text x="18.0" y="180" textLength="546.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> question at a time, and writing a short spec that defines done."</text>
+<text x="18.0" y="199" textLength="814.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> when_to_use: "The request is vague, a decision hinges on unstated intent, or a multi-file change</text>
+<text x="18.0" y="218" textLength="814.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> needs a written definition of done. NOT for: Requests that are already clear; breaking work into</text>
+<text x="18.0" y="237" textLength="235.2" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> tasks (use task-planning)."</text>
+<text x="18.0" y="256" textLength="428.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> allowed-tools: Read, Write, Edit, Glob, Grep, Bash</text>
+<text x="18.0" y="275" textLength="33.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> ---</text>
+<text x="18.0" y="313" textLength="210.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> # Requirements Discovery</text>
+<text x="18.0" y="351" textLength="495.6" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> Spend a few minutes now to avoid building the wrong thing.</text>
+<text x="18.0" y="389" textLength="184.8" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> ## Which file to read</text>
+<text x="18.0" y="427" textLength="134.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> | Need | File |</text>
+<text x="18.0" y="446" textLength="134.4" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> | ---- | ---- |</text>
+<text x="18.0" y="465" textLength="588.0" lengthAdjust="spacing" fill="#e6e1f0" xml:space="preserve"> | The request is vague or underspecified | [clarify.md](clarify.md) |</text>
+<text x="18.0" y="484" textLength="856.8" lengthAdjust="spacing" fill="rgb(81,71,111)" xml:space="preserve">──────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="26.4" y="503" textLength="25.2" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">esc</text>
+<text x="60.0" y="503" textLength="100.8" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">back to list</text>
+<text x="186.0" y="503" textLength="16.8" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">↑↓</text>
+<text x="211.2" y="503" textLength="50.4" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">scroll</text>
+<text x="286.8" y="503" textLength="25.2" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">tab</text>
+<text x="320.4" y="503" textLength="75.6" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">next file</text>
+<text x="421.2" y="503" textLength="42.0" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">space</text>
+<text x="471.6" y="503" textLength="33.6" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">page</text>
+<text x="530.4" y="503" textLength="42.0" lengthAdjust="spacing" fill="rgb(222,208,255)" font-weight="700" xml:space="preserve">lines</text>
+<text x="580.8" y="503" textLength="84.0" lengthAdjust="spacing" fill="rgb(168,160,192)" xml:space="preserve">1–19 of 30</text>
+</g>
+</svg>

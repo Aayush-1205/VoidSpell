@@ -1,0 +1,94 @@
+# Creates (or updates) the GitHub release whenever a version tag is pushed.
+#
+# Usual flow:
+#   1. Add the changes under "Unreleased" in CHANGELOG.md and commit.
+#   2. npm version minor        (bumps package.json, commits, tags vX.Y.Z)
+#   3. git push --follow-tags   (this workflow runs)
+#   4. npm publish              (done by hand; this workflow does not publish)
+#
+# The notes are the CHANGELOG section for the tag's version. If there is none, the
+# "Unreleased" section is used, and if that is empty too, GitHub writes the notes.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)publish the release for, for example v0.5.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Work out the version
+        id: version
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          package="$(node -p "require('./package.json').version")"
+          if [ "$version" != "$package" ]; then
+            echo "Tag $tag does not match package.json version $package." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in *-*) echo "pre=--prerelease" >> "$GITHUB_OUTPUT" ;; *) echo "pre=" >> "$GITHUB_OUTPUT" ;; esac
+
+      - name: Write the release notes
+        id: notes
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          section() {
+            awk -v heading="$1" '
+              /^## / { if (found) exit; if (index($0, "## [" heading "]") == 1) { found = 1; next } }
+              found { print }
+            ' CHANGELOG.md
+          }
+          body="$(section "$version")"
+          [ -z "$(echo "$body" | tr -d '[:space:]')" ] && body="$(section "Unreleased")"
+          if [ -n "$(echo "$body" | tr -d '[:space:]')" ]; then
+            {
+              echo "$body"
+              echo
+              echo "## Install"
+              echo
+              echo '```'
+              echo "npm install -g voidspell@$version"
+              echo '```'
+              echo
+              echo "Full list of changes: [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md)"
+            } > notes.md
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          title="VoidSpell $tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # The release exists (a re-run): refresh its title and, when the changelog has notes, its notes.
+            if [ "${{ steps.notes.outputs.generated }}" = "true" ]; then
+              gh release edit "$tag" --title "$title" ${{ steps.version.outputs.pre }}
+            else
+              gh release edit "$tag" --title "$title" --notes-file notes.md ${{ steps.version.outputs.pre }}
+            fi
+          elif [ "${{ steps.notes.outputs.generated }}" = "true" ]; then
+            gh release create "$tag" --title "$title" --generate-notes --verify-tag --latest ${{ steps.version.outputs.pre }}
+          else
+            gh release create "$tag" --title "$title" --notes-file notes.md --verify-tag --latest ${{ steps.version.outputs.pre }}
+          fi
