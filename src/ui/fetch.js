@@ -2,7 +2,8 @@
  * The fetch screens: choose, preview, read, save. State and drawing are pure.
  * Choices are numbers; Enter, Esc, Tab, Space and the arrows keep their usual meaning.
  */
-import { applyRef, describeLink } from '../fetch.js';
+import { applyRef, describeLink, parseSource, prepareSource } from '../fetch.js';
+import { readAs } from '../link.js';
 import { describeKnown } from '../known.js';
 import { track } from '../progress.js';
 import { describeFinding, isHigh } from '../security.js';
@@ -14,6 +15,25 @@ const BACK = ['escape', 'left', 'backspace'];
 /** The screen before a download that asks whether the link was understood. `info` is what describeLink gave. */
 export const linkStart = (input, source, info = {}) => ({
   step: 'link', input, saved: [], progress: [], link: { source, ...info }, text: '',
+});
+
+/**
+ * The first screen for a link: the check screen when the link was rewritten, names a file or may hide a branch with "/",
+ * otherwise null (go straight to the download). Asks the remote about branches, so it is not pure.
+ */
+export function checkLink(input, flags = {}) {
+  const parsed = parseSource(input);
+  if (flags.yes || parsed.type !== 'git') return null;
+  const rewritten = readAs(input);
+  const ambiguous = parsed.split?.segments.length > 1 && !flags.ref;
+  if (!rewritten && !parsed.viaFile && !ambiguous) return null;
+  const prepared = prepareSource(parsed, flags);
+  return linkStart(input, prepared.source, { commit: prepared.commit, checked: prepared.checked, rewritten: rewritten?.to });
+}
+
+/** What to download, from the person's answers on the check screen, on top of the command's own flags. */
+export const withChoice = (flags, chosen) => ({
+  ...flags, ...(chosen?.ref ? { ref: chosen.ref } : {}), ...(chosen?.path !== undefined ? { path: chosen.path } : {}),
 });
 
 /** The screen's own answer to what to download: the branch and folder it ended up with. */

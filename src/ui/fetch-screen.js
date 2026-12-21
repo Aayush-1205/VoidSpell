@@ -1,9 +1,8 @@
 /** `voidspell fetch` in a terminal: the fetch screens on their own. */
-import { cancelDownloads, parseSource, prepareSource } from '../fetch.js';
+import { cancelDownloads, parseSource } from '../fetch.js';
 import { openSource } from '../fetching.js';
-import { readAs } from '../link.js';
 import { ask, clean, fail } from '../util.js';
-import { fetchDriver, fetchStart, linkStart, reduceFetch, renderFetch } from './fetch.js';
+import { checkLink, fetchDriver, fetchStart, reduceFetch, renderFetch, withChoice } from './fetch.js';
 import { runScreen } from './screen.js';
 import { terminalTheme } from './theme.js';
 
@@ -14,19 +13,11 @@ export async function fetchScreen(args, flags) {
   if (flags.here && flags.both) fail('Choose either --here or --both.');
   const input = args.join(' ') || await ask('Paste a link, owner/repo or "npx skills add" command: ');
   // A source that cannot be read is said plainly, without opening a screen.
-  const parsed = parseSource(input);
+  parseSource(input);
   // A link that was rewritten, names a file, or may hide a branch name with "/" is checked with the person first.
-  let first = fetchStart(input);
-  const rewritten = readAs(input);
-  const ambiguous = parsed.type === 'git' && parsed.split?.segments.length > 1 && !flags.ref;
-  if (!flags.yes && parsed.type === 'git' && (rewritten || parsed.viaFile || ambiguous)) {
-    say('Checking the link …');
-    const prepared = prepareSource(parsed, flags);
-    first = linkStart(input, prepared.source, { commit: prepared.commit, checked: prepared.checked, rewritten: rewritten?.to });
-  }
-  const driver = fetchDriver((link, chosen) => openSource(link, {
-    ...flags, ...(chosen?.ref ? { ref: chosen.ref } : {}), ...(chosen?.path !== undefined ? { path: chosen.path } : {}),
-  }));
+  if (!flags.yes) say('Checking the link …');
+  const first = checkLink(input, flags) || fetchStart(input);
+  const driver = fetchDriver((link, chosen) => openSource(link, withChoice(flags, chosen)));
   const colors = terminalTheme();
   let end;
   try {

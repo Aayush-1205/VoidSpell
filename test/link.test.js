@@ -186,3 +186,20 @@ test('the check-the-link screen shows what was understood and lets the person ch
   assert.equal(fetchStart('x').step, 'loading');
   assert.equal(applyRef(source, 'main').viaFile, 'AI-AND-LLM.md');
 });
+
+test('checkLink asks only when there is something to check', async () => {
+  const { checkLink, withChoice } = await import('../src/ui/fetch.js');
+  assert.equal(checkLink('owner/repo'), null);
+  assert.equal(checkLink(REPO), null);
+  assert.equal(checkLink(`${REPO}/tree/main`), null);
+  assert.equal(checkLink(`<${REPO}>`, { yes: true }), null);
+  assert.equal(checkLink('npx skills add owner/repo'), null);
+  const file = checkLink(`${REPO}/blob/main/skills/security-audit/AI-AND-LLM.md`);
+  assert.equal(file.step, 'link');
+  assert.equal(file.link.source.viaFile, 'AI-AND-LLM.md');
+  assert.equal(checkLink(`<${REPO}>`).link.rewritten, REPO);
+  assert.equal(checkLink(`${REPO}/tree/main/skills`, { ref: 'main' }), null);
+  assert.deepEqual(withChoice({ yes: false }, { ref: 'a/b', path: undefined }), { yes: false, ref: 'a/b' });
+  assert.deepEqual(withChoice({}, { path: '' }), { path: '' });
+  assert.deepEqual(withChoice({ x: 1 }, undefined), { x: 1 });
+});

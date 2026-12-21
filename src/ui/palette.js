@@ -9,7 +9,7 @@ import { parseQuery, search, TEXT_LIMIT } from '../query.js';
 import { suggestCategory } from '../suggest.js';
 import { clean, isSafeName, listFiles, readText, UserError } from '../util.js';
 import { sentence, startTask } from './tasks.js';
-import { fetchDriver, fetchStart, reduceFetch, renderFetch } from './fetch.js';
+import { checkLink, fetchDriver, fetchStart, reduceFetch, renderFetch } from './fetch.js';
 import { clamp, count, fit, header, homeHeader, keyLine, roles, runScreen, windowed, wrap } from './screen.js';
 import { terminalTheme, theme } from './theme.js';
 
@@ -1023,6 +1023,18 @@ export function openPalette({ library, installed, outdated, presets, target, org
   const apply = async (asked) => {
     const { effect } = asked;
     if (effect.type === 'fetch') {
+      const { fetch: start } = asked;
+      // A pasted link is checked with the person before it is downloaded; their answer comes back with `link`.
+      if (start.step === 'loading' && start.effect?.type === 'open' && !start.effect.link) {
+        let first = null;
+        try {
+          first = checkLink(start.input);
+        } catch (error) {
+          if (!(error instanceof UserError)) throw error;
+          return { ...asked, fetch: { ...start, effect: null, step: 'error', message: error.message }, effect: null };
+        }
+        if (first) return { ...asked, fetch: first, effect: null };
+      }
       const page = await driver.perform(asked.fetch);
       return { ...asked, fetch: page, effect: null };
     }

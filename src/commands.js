@@ -17,6 +17,7 @@ import { organize } from './organize.js';
 import { collectionSets, loadPresets, presetCommand, presetRows } from './presets.js';
 import { parseQuery, search, TEXT_LIMIT, textMatches } from './query.js';
 import { openSource } from './fetching.js';
+import { withChoice } from './ui/fetch.js';
 import { fetchScreen } from './ui/fetch-screen.js';
 import { openPalette } from './ui/palette.js';
 import { terminalTheme, theme, usesWinpty } from './ui/theme.js';
@@ -362,7 +363,7 @@ async function openUi(flags) {
   const choice = await openPalette({
     ...reload(), target: flags.dir ? target.base : near, organize, reload, act,
     copy: (request, options) => copy(target, request, options),
-    fetchSource: (input) => openSource(input, flags),
+    fetchSource: (input, chosen) => openSource(input, withChoice(flags, chosen)),
   });
   // The palette's screen is gone once it closes, so say what was done.
   if (choice.fetched.length) say(`Fetched: ${choice.fetched.join(', ')}`);
